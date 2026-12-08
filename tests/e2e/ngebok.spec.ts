@@ -254,7 +254,7 @@ test.describe('NGEBOK PC Web App E2E', () => {
     }));
     expect(mobileTableOverflow.scrollWidth).toBeLessThanOrEqual(mobileTableOverflow.innerWidth);
 
-    for (const id of ['sort-hand-btn', 'leaderboard-btn', 'rules-btn', 'declare-bute-btn', 'game-orientation-btn']) {
+    for (const id of ['home-btn', 'sort-hand-btn', 'leaderboard-btn', 'rules-btn', 'declare-bute-btn', 'game-orientation-btn']) {
       const box = await page.getByTestId(id).boundingBox();
       expect(box, `Missing boundingBox for ${id}`).not.toBeNull();
       expect(box!.height, `${id} height < 44px on mobile`).toBeGreaterThanOrEqual(44);
@@ -430,5 +430,18 @@ test.describe('NGEBOK PC Web App E2E', () => {
     await expect(page.getByTestId('home-screen')).toHaveCount(0);
     await expect(page.getByTestId('human-hand')).toBeVisible();
     await expect(page.getByTestId('human-hand').locator('button').first()).toBeVisible();
+
+    // Visible Exit button works directly on Android Portrait -> Save & Go Home preserves resume button, Abandon clears it
+    await page.getByTestId('home-btn').click();
+    await expect(page.getByTestId('leave-game-modal')).toBeVisible();
+    await page.getByTestId('leave-save-home-btn').click();
+    await expect(page.getByTestId('home-screen')).toBeVisible();
+    await expect(page.getByTestId('resume-game-btn')).toBeVisible();
+
+    await page.getByTestId('resume-game-btn').click();
+    await page.getByTestId('home-btn').click();
+    await page.getByTestId('leave-abandon-solo-btn').click();
+    await expect(page.getByTestId('home-screen')).toBeVisible();
+    await expect(page.getByTestId('resume-game-btn')).toHaveCount(0);
   });
 });

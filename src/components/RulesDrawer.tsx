@@ -1,4 +1,4 @@
-import { BookOpen, Download, Home, Music, RotateCcw, RotateCw, Settings2, Volume2, VolumeX, X } from 'lucide-react';
+import { BookOpen, Download, Home, LogOut, Music, RotateCcw, RotateCw, Settings2, Volume2, VolumeX, X } from 'lucide-react';
 import type { AudioSettings } from '../audio/soundEngine';
 
 interface RulesDrawerProps {
@@ -15,7 +15,9 @@ interface RulesDrawerProps {
   onTestSfx: () => void;
   onRestartMatch: () => void;
   isGameActive?: boolean;
+  isOnlineMode?: boolean;
   onGoHome?: () => void;
+  onAbandonMatch?: () => void;
   isLandscapeViewport?: boolean;
   onToggleOrientation?: () => void;
   canInstallApp?: boolean;
@@ -36,7 +38,9 @@ export function RulesDrawer({
   onTestSfx,
   onRestartMatch,
   isGameActive = false,
+  isOnlineMode = false,
   onGoHome,
+  onAbandonMatch,
   isLandscapeViewport = false,
   onToggleOrientation,
   canInstallApp = false,
@@ -141,10 +145,26 @@ export function RulesDrawer({
                     onClose();
                     onGoHome();
                   }}
-                  className="col-span-2 min-h-[44px] inline-flex items-center justify-center gap-2 rounded-xl border border-[#785c3a] bg-[#261912] px-4 text-xs font-bold text-[#f2ece0] hover:bg-[#332219] cursor-pointer"
+                  className={`${
+                    !isOnlineMode && onAbandonMatch ? 'col-span-1' : 'col-span-2'
+                  } min-h-[44px] inline-flex items-center justify-center gap-1.5 rounded-xl border border-[#785c3a] bg-[#261912] px-3 text-xs font-bold text-[#f2ece0] hover:bg-[#332219] cursor-pointer`}
                 >
-                  <Home className="w-4 h-4 text-[#e0a42b]" aria-hidden="true" />
-                  Keluar ke Lobby Utama
+                  <Home className="w-4 h-4 text-[#e0a42b] shrink-0" aria-hidden="true" />
+                  <span>{isOnlineMode ? 'Keluar Room' : 'Ke Beranda'}</span>
+                </button>
+              ) : null}
+
+              {isGameActive && !isOnlineMode && onAbandonMatch ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    onAbandonMatch();
+                  }}
+                  className="col-span-1 min-h-[44px] inline-flex items-center justify-center gap-1.5 rounded-xl border border-[#8e413b] bg-[#361715] px-3 text-xs font-bold text-[#f0b4ae] hover:bg-[#491f1c] cursor-pointer"
+                >
+                  <LogOut className="w-4 h-4 shrink-0" aria-hidden="true" />
+                  <span>Akhiri Match</span>
                 </button>
               ) : null}
             </section>

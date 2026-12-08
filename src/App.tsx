@@ -4,6 +4,7 @@ import {
   History,
   Home,
   Layers,
+  LogOut,
   Music,
   Radio,
   RotateCw,
@@ -278,6 +279,7 @@ export function App() {
   const [errorToast, setErrorToast] = useState<string | null>(null);
   const [rulesOpen, setRulesOpen] = useState(false);
   const [leaderboardOpen, setLeaderboardOpen] = useState(false);
+  const [leaveConfirmOpen, setLeaveConfirmOpen] = useState(false);
   const [isLandscapeViewport, setIsLandscapeViewport] = useState(() =>
     typeof window !== 'undefined' ? window.innerWidth > window.innerHeight : true
   );
@@ -479,6 +481,7 @@ export function App() {
   useEffect(() => {
     if (screen !== 'GAME') {
       setTomatoAiming(false);
+      setLeaveConfirmOpen(false);
     }
   }, [screen]);
 
@@ -1732,6 +1735,7 @@ export function App() {
   }, []);
 
   const handleGoHome = useCallback(() => {
+    setLeaveConfirmOpen(false);
     if (playModeRef.current === 'ONLINE') {
       handleLeaveOnlineRoom();
       return;
@@ -1739,6 +1743,28 @@ export function App() {
     setIsDealing(false);
     setScreen('HOME');
   }, [handleLeaveOnlineRoom]);
+
+  const handleAbandonSoloMatch = useCallback(() => {
+    setLeaveConfirmOpen(false);
+    saveSoloSession(null);
+    setHasActiveMatch(false);
+    setSelectedIds(new Set());
+    setPendingPlacement(null);
+    setErrorToast(null);
+    setExtremeBanner(null);
+    lastExtremeIdRef.current = null;
+    setIsDealing(false);
+    setSoloNightRecap({
+      roomCode: 'SOLO',
+      roundsCompleted: 0,
+      participants: [],
+      rotationCount: 0,
+    });
+    soloLastRecordedRoundRef.current = 0;
+    soloLastRecordedLogRef.current = null;
+    setGameState(buildSoloMatch(targetScore, wildcardPointValue));
+    setScreen('HOME');
+  }, [buildSoloMatch, targetScore, wildcardPointValue]);
 
   const handleChangeTargetScore = useCallback(
     (val: 100 | 150 | 200) => {
@@ -2962,7 +2988,7 @@ export function App() {
   return (
     <div className="min-h-[100dvh] md:h-[100dvh] compact-land:!h-[100dvh] compact-land:!overflow-hidden w-full overflow-x-hidden md:overflow-hidden flex flex-col tabletop-felt">
       {/* TOP TABLETOP HEADER */}
-      <header className="wood-bezel border-b border-[#785c3a] safe-pt safe-px px-2.5 py-1.5 md:px-5 md:py-2 compact-land:!px-2.5 compact-land:!py-0.5 compact-land:!gap-1.5 flex flex-nowrap items-center justify-between gap-1.5 md:gap-3 shrink-0">
+      <header className="wood-bezel border-b border-[#785c3a] safe-pt safe-px px-1.5 sm:px-3 py-1.5 md:px-5 md:py-2 compact-land:!px-2.5 compact-land:!py-0.5 compact-land:!gap-1.5 flex flex-nowrap items-center justify-between gap-1 md:gap-3 shrink-0">
         <div className="flex items-center gap-2 shrink-0 min-w-0">
           <span className="hidden sm:inline-flex compact-land:hidden h-8 w-8 items-center justify-center rounded-lg bg-[#124232] border border-[#c69032] font-display font-extrabold text-sm text-[#f2ece0]">
             NB
@@ -3044,7 +3070,7 @@ export function App() {
               <span data-testid="poh-rank" className="sr-only">
                 {gameState.currentPohRank}
               </span>
-              <span className="hidden sm:inline">Wild </span>·{gameState.wildcardPointValue}p
+              <span className="hidden sm:inline">Wild ·{gameState.wildcardPointValue}p</span>
             </span>
           </div>
           <div className="hidden sm:block h-5 lg:h-6 compact-land:h-3.5 w-px bg-[#442d1f] shrink-0" aria-hidden="true" />
@@ -3057,18 +3083,18 @@ export function App() {
           </div>
         </div>
 
-        {/* RIGHT: HOME, AUDIO (lg+), LEADERBOARD, ORIENTATION, MENU/RULES SHEET */}
+        {/* RIGHT: EXIT/HOME, AUDIO (lg+), LEADERBOARD, ORIENTATION, MENU/RULES SHEET */}
         <div className="flex flex-nowrap items-center justify-end gap-1 md:gap-1.5 lg:gap-2 compact-land:gap-1 shrink-0">
           <button
             type="button"
-            onClick={handleGoHome}
+            onClick={() => setLeaveConfirmOpen(true)}
             data-testid="home-btn"
-            aria-label="Kembali ke Halaman Awal"
-            title="Kembali ke Halaman Awal"
-            className="hidden sm:inline-flex compact-land:inline-flex items-center gap-1 rounded-lg border border-[#785c3a] bg-[#261912] px-2.5 min-h-[36px] py-1.5 compact-land:!min-h-[28px] compact-land:!h-7 compact-land:!px-2 compact-land:!py-0 text-xs font-semibold text-[#ede5d4] hover:bg-[#332219] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#c69032]"
+            aria-label={playMode === 'ONLINE' ? 'Keluar Room' : 'Keluar / Ke Beranda'}
+            title={playMode === 'ONLINE' ? 'Keluar Room' : 'Keluar / Ke Beranda'}
+            className="inline-flex items-center justify-center gap-1 rounded-lg border border-[#8e413b]/80 bg-[#321714] hover:bg-[#461f1b] min-w-[44px] min-h-[44px] md:min-w-0 md:min-h-[36px] md:px-2.5 md:py-1.5 compact-land:!min-w-0 compact-land:!min-h-[28px] compact-land:!h-7 compact-land:!px-2 compact-land:!py-0 text-xs font-semibold text-[#f7d8d4] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#e0a42b]"
           >
-            <Home className="w-3.5 h-3.5 text-[#d4a03f]" aria-hidden="true" />
-            <span className="hidden lg:inline compact-land:hidden">Lobby</span>
+            <LogOut className="w-4 h-4 md:w-3.5 md:h-3.5 text-[#f0b4ae]" aria-hidden="true" />
+            <span className="hidden lg:inline compact-land:hidden">Keluar</span>
           </button>
 
           <button
@@ -3126,9 +3152,9 @@ export function App() {
             onClick={handleToggleMobileOrientation}
             data-testid="game-orientation-btn"
             title={isLandscapeViewport ? 'Pindah ke Mode Portrait (Tegak)' : 'Pindah ke Mode Landscape (Miring)'}
-            className="inline-flex lg:hidden compact-land:!inline-flex items-center justify-center gap-1 rounded-lg border border-[#785c3a] bg-[#291e12] px-2.5 min-h-[44px] md:min-h-[36px] md:py-1.5 compact-land:!min-h-[28px] compact-land:!h-7 compact-land:!px-2 compact-land:!py-0 text-xs font-semibold text-[#e7cf9e] hover:bg-[#362717] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#c69032]"
+            className="inline-flex lg:hidden compact-land:!inline-flex items-center justify-center gap-1 rounded-lg border border-[#785c3a] bg-[#291e12] px-1.5 sm:px-2.5 min-h-[44px] md:min-h-[36px] md:py-1.5 compact-land:!min-h-[28px] compact-land:!h-7 compact-land:!px-2 compact-land:!py-0 text-[10px] sm:text-xs font-semibold text-[#e7cf9e] hover:bg-[#362717] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#c69032]"
           >
-            <RotateCw className="w-3.5 h-3.5 text-[#d4a03f]" aria-hidden="true" />
+            <RotateCw className="w-3.5 h-3.5 text-[#d4a03f] shrink-0" aria-hidden="true" />
             <span className="compact-land:text-[10px]">
               {isLandscapeViewport ? 'Portrait' : 'Landscape'}
             </span>
@@ -3576,12 +3602,92 @@ export function App() {
         onTestSfx={handleTestSfx}
         onRestartMatch={() => handleNewMatch()}
         isGameActive={true}
+        isOnlineMode={playMode === 'ONLINE'}
         onGoHome={handleGoHome}
+        onAbandonMatch={handleAbandonSoloMatch}
         isLandscapeViewport={isLandscapeViewport}
         onToggleOrientation={handleToggleMobileOrientation}
         canInstallApp={Boolean(installPromptEvent)}
         onInstallApp={handleInstallPwa}
       />
+
+      {leaveConfirmOpen ? (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="leave-game-title"
+          data-testid="leave-game-modal"
+          className="fixed inset-0 z-[70] flex items-end sm:items-center justify-center bg-black/75 p-0 sm:p-4"
+        >
+          <div className="w-full max-w-sm rounded-t-2xl sm:rounded-2xl border border-[#785c3a] bg-[#1b110c] text-[#f2ece0] p-5 shadow-2xl space-y-4 safe-pb anim-sheet-up">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h2 id="leave-game-title" className="font-display text-lg font-extrabold text-[#fbf8f1]">
+                  {playMode === 'ONLINE' ? 'Keluar dari Room?' : 'Tinggalkan Meja Solo?'}
+                </h2>
+                <p className="mt-1 text-xs text-[#c7bfb0] leading-relaxed">
+                  {playMode === 'ONLINE'
+                    ? isOnlineSpectator
+                      ? 'Kamu akan keluar dari bangku penonton room ini.'
+                      : 'Kursimu di room online akan digantikan Bot AI jika keluar sekarang.'
+                    : 'Pilih apakah progres ronde ini mau disimpan sementara atau langsung diakhiri.'}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setLeaveConfirmOpen(false)}
+                aria-label="Tutup konfirmasi keluar"
+                className="min-w-[38px] min-h-[38px] rounded-lg border border-[#442d1f] bg-[#261912] text-[#dfd1b5] flex items-center justify-center cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="flex flex-col gap-2">
+              {playMode === 'ONLINE' ? (
+                <button
+                  type="button"
+                  onClick={handleGoHome}
+                  data-testid="leave-confirm-online-btn"
+                  className="min-h-[44px] w-full inline-flex items-center justify-center gap-2 rounded-xl bg-[#a8382f] px-4 text-sm font-extrabold text-white hover:bg-[#be4238] cursor-pointer"
+                >
+                  <LogOut className="w-4 h-4" aria-hidden="true" />
+                  Keluar dari Room
+                </button>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    onClick={handleGoHome}
+                    data-testid="leave-save-home-btn"
+                    className="min-h-[44px] w-full inline-flex items-center justify-center gap-2 rounded-xl bg-[#c69032] px-4 text-sm font-extrabold text-[#1a110b] hover:bg-[#e0a42b] cursor-pointer"
+                  >
+                    <Home className="w-4 h-4" aria-hidden="true" />
+                    Simpan &amp; Ke Beranda
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleAbandonSoloMatch}
+                    data-testid="leave-abandon-solo-btn"
+                    className="min-h-[44px] w-full inline-flex items-center justify-center gap-2 rounded-xl border border-[#8e413b] bg-[#361715] px-4 text-sm font-bold text-[#f0b4ae] hover:bg-[#491f1c] cursor-pointer"
+                  >
+                    <LogOut className="w-4 h-4" aria-hidden="true" />
+                    Akhiri &amp; Hapus Match
+                  </button>
+                </>
+              )}
+              <button
+                type="button"
+                onClick={() => setLeaveConfirmOpen(false)}
+                data-testid="leave-cancel-btn"
+                className="min-h-[44px] w-full inline-flex items-center justify-center rounded-xl border border-[#4a3021] bg-[#261912] px-4 text-xs font-bold text-[#ede5d4] hover:bg-[#332219] cursor-pointer"
+              >
+                Batal (Lanjut Main)
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
 
       <UpdateBanner
         visible={updateInfo.available && !updateInfo.dismissed}
