@@ -222,13 +222,19 @@ export function App() {
     roomCode: string;
   } | null>(null);
   const [inspectedPlayer, setInspectedPlayer] = useState<InspectablePlayerTarget | null>(null);
+  const [tomatoAiming, setTomatoAiming] = useState(false);
   const [flyingTomato, setFlyingTomato] = useState<{
     id: string;
     fromSeatId: string;
     targetSeatId: string;
   } | null>(null);
-  const [tomatoHitSeatId, setTomatoHitSeatId] = useState<string | null>(null);
-  const tomatoTimersRef = useRef<{ fly?: number; hit?: number }>({});
+  const [tomatoImpactSeatId, setTomatoImpactSeatId] = useState<string | null>(null);
+  const [tomatoStains, setTomatoStains] = useState<Record<string, number>>({});
+  const tomatoTimersRef = useRef<{
+    fly?: number;
+    hit?: number;
+    stains: Map<string, number>;
+  }>({ stains: new Map() });
   const lastActivitySentAtRef = useRef<number>(0);
   const [playerName, setPlayerName] = useState(() => {
     if (initialSoloSession?.playerName) return initialSoloSession.playerName;
@@ -378,21 +384,53 @@ export function App() {
       if (tomatoTimersRef.current.hit) window.clearTimeout(tomatoTimersRef.current.hit);
       const id = `${Date.now()}-${Math.random()}`;
       setFlyingTomato({ id, fromSeatId, targetSeatId });
-      setTomatoHitSeatId(null);
+      setTomatoImpactSeatId(null);
 
       tomatoTimersRef.current.fly = window.setTimeout(() => {
         setFlyingTomato((curr) => (curr?.id === id ? null : curr));
-        setTomatoHitSeatId(targetSeatId);
+        setTomatoImpactSeatId(targetSeatId);
         soundEngine.playTomatoSplat();
         showCustomEmoteBubble(targetSeatId, '🍅', `Kena tomat ${fromName}!`, 2400);
 
+        const stainKey = Date.now() + Math.random();
+        setTomatoStains((prev) => ({ ...prev, [targetSeatId]: stainKey }));
+        const prevStainTimer = tomatoTimersRef.current.stains.get(targetSeatId);
+        if (prevStainTimer !== undefined) window.clearTimeout(prevStainTimer);
+        const stainTimer = window.setTimeout(() => {
+          tomatoTimersRef.current.stains.delete(targetSeatId);
+          setTomatoStains((prev) => {
+            if (prev[targetSeatId] !== stainKey) return prev;
+            const next = { ...prev };
+            delete next[targetSeatId];
+            return next;
+          });
+        }, 4200);
+        tomatoTimersRef.current.stains.set(targetSeatId, stainTimer);
+
         tomatoTimersRef.current.hit = window.setTimeout(() => {
-          setTomatoHitSeatId((curr) => (curr === targetSeatId ? null : curr));
-        }, 700);
+          setTomatoImpactSeatId((curr) => (curr === targetSeatId ? null : curr));
+        }, 650);
       }, 480);
     },
     [showCustomEmoteBubble]
   );
+
+  useEffect(() => {
+    if (screen !== 'GAME') {
+      setTomatoAiming(false);
+    }
+  }, [screen]);
+
+  useEffect(() => {
+    if (!tomatoAiming) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setTomatoAiming(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [tomatoAiming]);
 
   // Initialize persistent WebSocket client, P2P Voice manager & auto-restore session
   useEffect(() => {
@@ -570,9 +608,14 @@ export function App() {
     }
 
     const emoteTimers = emoteTimersRef.current;
+    const tomatoStainTimers = tomatoTimersRef.current.stains;
     return () => {
       if (tomatoTimersRef.current.fly) window.clearTimeout(tomatoTimersRef.current.fly);
       if (tomatoTimersRef.current.hit) window.clearTimeout(tomatoTimersRef.current.hit);
+      for (const t of tomatoStainTimers.values()) {
+        window.clearTimeout(t);
+      }
+      tomatoStainTimers.clear();
       for (const t of emoteTimers.values()) {
         window.clearTimeout(t);
       }
@@ -1434,6 +1477,7 @@ export function App() {
     (targetSeatId: 'p1' | 'p2' | 'p3' | 'p4') => {
       soundEngine.unlock();
       notifyOnlineActivity();
+      setTomatoAiming(false);
       if (playModeRef.current === 'ONLINE') {
         wsClientRef.current?.send({ type: 'THROW_TOMATO', targetSeatId });
         return;
@@ -3019,6 +3063,23 @@ export function App() {
             );
           })() : null}
 
+          {tomatoAiming ? (
+            <div
+              role="status"
+              data-testid="tomato-aim-banner"
+              className="pointer-events-auto absolute bottom-8 md:bottom-9 left-1/2 -translate-x-1/2 z-40 inline-flex items-center gap-2 rounded-full border border-[#ff6b5b] bg-[#3b1512]/95 px-3 py-1 text-[11px] sm:text-xs font-bold text-[#ffe5e2] shadow-2xl max-w-[92vw]"
+            >
+              <span className="truncate">🎯 Tap profil pemain untuk lempar tomat</span>
+              <button
+                type="button"
+                onClick={() => setTomatoAiming(false)}
+                className="rounded-full bg-[#61211c] hover:bg-[#7d2a24] px-2 py-0.5 text-[10px] font-extrabold text-white cursor-pointer shrink-0"
+              >
+                Batal
+              </button>
+            </div>
+          ) : null}
+
           {/* RESPONSIVE TABLE GRID */}
           <div className="flex-1 min-h-0 grid grid-cols-3 grid-rows-[auto_1fr] md:grid-cols-[138px_1fr_138px] lg:grid-cols-[168px_1fr_168px] md:grid-rows-[auto_1fr] compact-land:!grid-cols-[112px_1fr_112px] compact-land:!grid-rows-[auto_minmax(0,1fr)] items-start md:items-center compact-land:!items-stretch gap-1 md:gap-x-3 md:gap-y-1 compact-land:!gap-x-1.5 compact-land:!gap-y-0.5 my-0.5 compact-land:!my-0">
             {/* TOP SEAT */}
@@ -3041,7 +3102,9 @@ export function App() {
                 activeEmote={activeEmotes[topBot.id] ?? null}
                 voiceMode={seatVoiceById.get(topBot.id)?.voiceMode ?? 'OFF'}
                 isSpeaking={seatVoiceById.get(topBot.id)?.isSpeaking ?? false}
-                tomatoHit={tomatoHitSeatId === topBot.id}
+                tomatoTargetMode={tomatoAiming}
+                tomatoImpact={tomatoImpactSeatId === topBot.id}
+                tomatoStainKey={tomatoStains[topBot.id] ?? null}
                 onThrowTomato={() => handleThrowTomato(topBot.id as 'p1' | 'p2' | 'p3' | 'p4')}
                 onInspectPlayer={buildSeatInspectHandler(topBot.id, topBot.name)}
               />
@@ -3067,7 +3130,9 @@ export function App() {
                 activeEmote={activeEmotes[leftBot.id] ?? null}
                 voiceMode={seatVoiceById.get(leftBot.id)?.voiceMode ?? 'OFF'}
                 isSpeaking={seatVoiceById.get(leftBot.id)?.isSpeaking ?? false}
-                tomatoHit={tomatoHitSeatId === leftBot.id}
+                tomatoTargetMode={tomatoAiming}
+                tomatoImpact={tomatoImpactSeatId === leftBot.id}
+                tomatoStainKey={tomatoStains[leftBot.id] ?? null}
                 onThrowTomato={() => handleThrowTomato(leftBot.id as 'p1' | 'p2' | 'p3' | 'p4')}
                 onInspectPlayer={buildSeatInspectHandler(leftBot.id, leftBot.name)}
               />
@@ -3132,7 +3197,9 @@ export function App() {
                 activeEmote={activeEmotes[rightBot.id] ?? null}
                 voiceMode={seatVoiceById.get(rightBot.id)?.voiceMode ?? 'OFF'}
                 isSpeaking={seatVoiceById.get(rightBot.id)?.isSpeaking ?? false}
-                tomatoHit={tomatoHitSeatId === rightBot.id}
+                tomatoTargetMode={tomatoAiming}
+                tomatoImpact={tomatoImpactSeatId === rightBot.id}
+                tomatoStainKey={tomatoStains[rightBot.id] ?? null}
                 onThrowTomato={() => handleThrowTomato(rightBot.id as 'p1' | 'p2' | 'p3' | 'p4')}
                 onInspectPlayer={buildSeatInspectHandler(rightBot.id, rightBot.name)}
               />
@@ -3182,6 +3249,10 @@ export function App() {
         onDiscardDead={handleDiscardDead}
         activeEmote={activeEmotes[myPlayerId] ?? null}
         onSendEmote={handleSendEmote}
+        tomatoAiming={tomatoAiming}
+        onToggleTomatoAim={() => setTomatoAiming((prev) => !prev)}
+        tomatoImpact={tomatoImpactSeatId === myPlayerId}
+        tomatoStainKey={tomatoStains[myPlayerId] ?? null}
       />
 
       {/* MODALS */}

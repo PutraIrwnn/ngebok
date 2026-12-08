@@ -21,7 +21,7 @@ import type { EmoteId, TableEmote } from '../network/emotes';
 import type { AvatarId } from '../profile/profileStore';
 import { PlayerAvatar } from './PlayerAvatar';
 import { PlayingCard } from './PlayingCard';
-import { EmoteBubble, EmotePickerButton } from './TableSocialControls';
+import { EmoteBubble, EmotePickerButton, TomatoSplatOverlay } from './TableSocialControls';
 
 export interface PendingPlacementChoice {
   kind: 'OPEN_RUN' | 'NEW_RUN' | 'LAY_OFF_RUN';
@@ -57,6 +57,10 @@ interface HandDockProps {
   onDiscardDead: () => void;
   activeEmote?: { emote: TableEmote; key: number } | null;
   onSendEmote?: (emoteId: EmoteId) => void;
+  tomatoAiming?: boolean;
+  onToggleTomatoAim?: () => void;
+  tomatoImpact?: boolean;
+  tomatoStainKey?: number | null;
 }
 
 export function HandDock({
@@ -87,6 +91,10 @@ export function HandDock({
   onDiscardDead,
   activeEmote = null,
   onSendEmote,
+  tomatoAiming = false,
+  onToggleTomatoAim,
+  tomatoImpact = false,
+  tomatoStainKey = null,
 }: HandDockProps) {
   const selectedCount = selectedIds.size;
   const swipeRef = useRef<{
@@ -201,7 +209,15 @@ export function HandDock({
         {/* Thumb-Reachable Single Action & Identity Strip */}
         <div className="flex flex-wrap sm:flex-nowrap compact-land:!flex-nowrap items-center justify-between gap-1.5 compact-land:gap-1">
           {/* Left: Player Avatar, Score & Utility Controls */}
-          <div className="relative flex items-center gap-1.5 sm:gap-2.5 min-w-0">
+          <div
+            className={`relative flex items-center gap-1.5 sm:gap-2.5 min-w-0 rounded-xl px-1 py-0.5 transition-colors ${
+              tomatoImpact ? 'anim-tomato-impact bg-[#3c1512]/70 ring-1 ring-[#e05b4f]/80' : ''
+            }`}
+          >
+            {tomatoStainKey !== null ? (
+              <TomatoSplatOverlay key={tomatoStainKey} testId={`tomato-splat-${player.id}`} />
+            ) : null}
+
             {activeEmote ? (
               <div
                 key={activeEmote.key}
@@ -284,6 +300,32 @@ export function HandDock({
           {/* Right: Contextual Thumb Action Buttons */}
           <div className="flex items-center justify-end gap-1.5 sm:gap-2 compact-land:!gap-1 overflow-x-auto no-scrollbar shrink-0 max-w-full">
             {onSendEmote ? <EmotePickerButton onSendEmote={onSendEmote} /> : null}
+            {onToggleTomatoAim ? (
+              <button
+                type="button"
+                onClick={onToggleTomatoAim}
+                data-testid="tomato-mode-btn"
+                aria-pressed={tomatoAiming}
+                aria-label={
+                  tomatoAiming
+                    ? 'Batalkan mode lempar tomat'
+                    : 'Lempar tomat ke profil pemain lain'
+                }
+                title={tomatoAiming ? 'Batal lempar tomat' : 'Lempar Tomat ke Pemain'}
+                className={`inline-flex items-center gap-1 rounded-lg border px-2.5 min-h-[44px] md:min-h-[34px] md:py-1.5 compact-land:!min-h-[30px] compact-land:!h-[30px] compact-land:!px-2 compact-land:!py-0 text-xs font-semibold cursor-pointer touch-manipulation shrink-0 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#e05b4f] ${
+                  tomatoAiming
+                    ? 'border-[#ff6b5b] bg-[#5c1c16] text-[#ffd7d2] ring-1 ring-[#ff6b5b]/70'
+                    : 'border-[#785c3a] bg-[#261912] text-[#ede5d4] hover:bg-[#3a1c18] hover:border-[#b8463e]'
+                }`}
+              >
+                <span className="text-sm leading-none" aria-hidden="true">
+                  🍅
+                </span>
+                <span className="hidden sm:inline compact-land:hidden">
+                  {tomatoAiming ? 'Batal' : 'Tomat'}
+                </span>
+              </button>
+            ) : null}
 
             <button
               type="button"

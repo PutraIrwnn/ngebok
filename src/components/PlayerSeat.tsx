@@ -6,7 +6,7 @@ import type { TableEmote } from '../network/emotes';
 import type { MicMode } from '../network/protocol';
 import type { AvatarId } from '../profile/profileStore';
 import { PlayerAvatar } from './PlayerAvatar';
-import { EmoteBubble } from './TableSocialControls';
+import { EmoteBubble, TomatoSplatOverlay } from './TableSocialControls';
 
 interface PlayerSeatProps {
   player: PlayerState;
@@ -24,7 +24,9 @@ interface PlayerSeatProps {
   activeEmote?: { emote: TableEmote; key: number } | null;
   voiceMode?: MicMode;
   isSpeaking?: boolean;
-  tomatoHit?: boolean;
+  tomatoTargetMode?: boolean;
+  tomatoImpact?: boolean;
+  tomatoStainKey?: number | null;
   onInspectPlayer?: () => void;
   onThrowTomato?: () => void;
 }
@@ -45,7 +47,9 @@ export const PlayerSeat = memo(function PlayerSeat({
   activeEmote = null,
   voiceMode = 'OFF',
   isSpeaking = false,
-  tomatoHit = false,
+  tomatoTargetMode = false,
+  tomatoImpact = false,
+  tomatoStainKey = null,
   onInspectPlayer,
   onThrowTomato,
 }: PlayerSeatProps) {
@@ -63,15 +67,17 @@ export const PlayerSeat = memo(function PlayerSeat({
     ? 'w-full md:w-auto md:min-w-[210px] md:max-w-[340px] compact-land:!w-auto compact-land:max-w-[320px] rounded-xl md:rounded-full'
     : 'w-full md:w-full compact-land:!w-[108px] rounded-xl compact-land:!rounded-xl';
 
-  const surfaceClass = tomatoHit
-    ? 'bg-[#3c1512]/95 border-[#e05b4f] ring-2 ring-[#e05b4f]/80 shadow-lg'
-    : player.isBute
-      ? 'bg-[#1a1111]/85 border-[#692f2b] opacity-85'
-      : phase === 'PLAYING' && isCurrentTurn
-        ? 'bg-[#13382a]/95 border-[#c69032] shadow-md'
-        : isOpeningThinking
-          ? 'bg-[#0f2b20]/90 border-[#785c3a]'
-          : 'bg-[#0a2118]/90 border-[#427c61]';
+  const surfaceClass = tomatoImpact
+    ? 'anim-tomato-impact bg-[#3c1512]/95 border-[#e05b4f] ring-2 ring-[#e05b4f]/80 shadow-lg'
+    : tomatoTargetMode
+      ? 'bg-[#2a1412]/95 border-[#ff6b5b] ring-2 ring-[#ff6b5b]/80 shadow-[0_0_16px_rgba(255,107,91,0.35)]'
+      : player.isBute
+        ? 'bg-[#1a1111]/85 border-[#692f2b] opacity-85'
+        : phase === 'PLAYING' && isCurrentTurn
+          ? 'bg-[#13382a]/95 border-[#c69032] shadow-md'
+          : isOpeningThinking
+            ? 'bg-[#0f2b20]/90 border-[#785c3a]'
+            : 'bg-[#0a2118]/90 border-[#427c61]';
 
   const emoteAnchorClass =
     position === 'top'
@@ -85,6 +91,25 @@ export const PlayerSeat = memo(function PlayerSeat({
       data-testid={`seat-${player.id}`}
       className={`relative ${containerClass} border px-2 py-1.5 sm:px-3 sm:py-1.5 compact-land:!px-2 compact-land:!py-1 transition-colors duration-200 min-w-0 ${surfaceClass}`}
     >
+      {tomatoStainKey !== null ? (
+        <TomatoSplatOverlay key={tomatoStainKey} testId={`tomato-splat-${player.id}`} />
+      ) : null}
+
+      {tomatoTargetMode && onThrowTomato ? (
+        <button
+          type="button"
+          onClick={onThrowTomato}
+          data-testid={`throw-tomato-${player.id}`}
+          aria-label={`Lempar tomat ke ${player.name}`}
+          title={`Klik untuk lempar tomat ke ${player.name}`}
+          className="absolute inset-0 z-30 rounded-[inherit] bg-[#4a1510]/30 hover:bg-[#611c16]/45 cursor-crosshair touch-manipulation flex items-start justify-end p-1 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#ffd7d2]"
+        >
+          <span className="inline-flex items-center gap-0.5 rounded-full bg-[#d93226] border border-[#ffb4ab] px-1.5 py-0.5 text-[9px] sm:text-[10px] font-extrabold text-white shadow-md">
+            🎯 🍅
+          </span>
+        </button>
+      ) : null}
+
       {activeEmote ? (
         <div
           key={activeEmote.key}
@@ -321,19 +346,6 @@ export const PlayerSeat = memo(function PlayerSeat({
             >
               Reconn
             </span>
-          ) : null}
-
-          {onThrowTomato ? (
-            <button
-              type="button"
-              onClick={onThrowTomato}
-              data-testid={`throw-tomato-${player.id}`}
-              aria-label={`Lempar tomat ke ${player.name}`}
-              title={`Lempar tomat ke ${player.name}`}
-              className="inline-flex items-center justify-center rounded-md border border-[#8e413b]/80 bg-[#2d1210] hover:bg-[#491c18] px-1.5 py-0.5 text-[11px] leading-none cursor-pointer touch-manipulation transition-transform active:scale-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#e0a42b]"
-            >
-              🍅
-            </button>
           ) : null}
 
           {!player.isBute ? (

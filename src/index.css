@@ -282,6 +282,45 @@
   animation: tomatoThrowFly 720ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
 
+@keyframes tomatoSeatImpact {
+  0% { transform: scale(1) rotate(0deg); }
+  20% { transform: scale(1.06) rotate(-2.5deg); }
+  45% { transform: scale(0.97) rotate(2deg); }
+  70% { transform: scale(1.02) rotate(-1deg); }
+  100% { transform: scale(1) rotate(0deg); }
+}
+
+.anim-tomato-impact {
+  animation: tomatoSeatImpact 460ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@keyframes tomatoSplatDrip {
+  0% {
+    opacity: 0;
+    transform: scale(0.35) rotate(-12deg);
+  }
+  10% {
+    opacity: 0.96;
+    transform: scale(1.08) rotate(2deg);
+  }
+  18% {
+    opacity: 0.94;
+    transform: scale(1) rotate(0deg);
+  }
+  75% {
+    opacity: 0.88;
+    transform: translateY(2px) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(7px) scale(0.98);
+  }
+}
+
+.anim-tomato-splat {
+  animation: tomatoSplatDrip 4.2s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
 @keyframes emoteFloatPop {
   0% { opacity: 0; transform: translateY(8px) scale(0.75); }
   14% { opacity: 1; transform: translateY(-3px) scale(1.06); }

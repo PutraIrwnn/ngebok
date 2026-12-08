@@ -237,3 +237,54 @@ export function EmoteBubble({
     </div>
   );
 }
+
+/**
+ * Rendered inside a relative rounded container when a thrown tomato lands on that player.
+ */
+export function TomatoSplatOverlay({ testId }: { testId?: string }) {
+  return (
+    <div
+      aria-hidden="true"
+      data-testid={testId}
+      className="pointer-events-none absolute inset-0 z-30 overflow-hidden rounded-[inherit] anim-tomato-splat"
+    >
+      {/* Subtle red pulp tint */}
+      <div className="absolute inset-0 bg-[#9b1c15]/25" />
+
+      {/* Center-left splat blob with radial droplets & dripping sauce */}
+      <svg
+        viewBox="0 0 120 72"
+        preserveAspectRatio="none"
+        className="w-full h-full drop-shadow-[0_2px_4px_rgba(90,10,6,0.65)]"
+      >
+        {/* Main smashed tomato pulp */}
+        <path
+          d="M27,26 C21,15 31,7 39,14 C46,7 58,12 55,22 C65,24 66,35 56,38 C59,48 48,54 41,47 C35,55 24,49 27,39 C17,37 17,27 27,26 Z"
+          fill="#d93226"
+          fillOpacity="0.88"
+        />
+        {/* Secondary splash & edge drops */}
+        <path
+          d="M78,19 C75,13 84,9 88,15 C95,12 100,20 93,24 C97,30 89,35 84,30 C77,32 74,24 78,19 Z"
+          fill="#c42419"
+          fillOpacity="0.78"
+        />
+        {/* Vertical tomato juice drips */}
+        <rect x="33" y="42" width="4.2" height="24" rx="2.1" fill="#c42419" fillOpacity="0.88" />
+        <rect x="44" y="43" width="3.2" height="17" rx="1.6" fill="#d93226" fillOpacity="0.82" />
+        <rect x="84" y="27" width="3" height="22" rx="1.5" fill="#b71c1c" fillOpacity="0.78" />
+        {/* Tiny stray splatter dots */}
+        <circle cx="14" cy="18" r="3" fill="#d93226" fillOpacity="0.8" />
+        <circle cx="67" cy="48" r="2.5" fill="#e03c30" fillOpacity="0.78" />
+        <circle cx="105" cy="39" r="3.2" fill="#c42419" fillOpacity="0.75" />
+        <circle cx="20" cy="54" r="2.2" fill="#b71c1c" fillOpacity="0.72" />
+        {/* Gloss highlight + tomato seeds */}
+        <ellipse cx="35" cy="23" rx="5.5" ry="2.3" transform="rotate(-18 35 23)" fill="#ff8a7a" fillOpacity="0.45" />
+        <ellipse cx="38" cy="31" rx="1.7" ry="1" transform="rotate(24 38 31)" fill="#f8d477" />
+        <ellipse cx="47" cy="27" rx="1.6" ry="0.9" transform="rotate(-30 47 27)" fill="#f8d477" />
+        <ellipse cx="31" cy="36" rx="1.5" ry="0.9" transform="rotate(15 31 36)" fill="#f8d477" />
+        <ellipse cx="86" cy="22" rx="1.4" ry="0.85" transform="rotate(-18 86 22)" fill="#f8d477" />
+      </svg>
+    </div>
+  );
+}

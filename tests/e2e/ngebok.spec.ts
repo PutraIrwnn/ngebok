@@ -414,6 +414,16 @@ test.describe('NGEBOK PC Web App E2E', () => {
       expect(box!.x + box!.width).toBeLessThanOrEqual(390);
     }
 
+    // Single tomato button on player's side -> tap opponent seat -> flying tomato + splat stain with zero overflow
+    await expect(page.getByTestId('throw-tomato-p2')).toHaveCount(0);
+    await page.getByTestId('tomato-mode-btn').click();
+    await expect(page.getByTestId('tomato-aim-banner')).toBeVisible();
+    await page.getByTestId('throw-tomato-p2').click();
+    await expect(page.getByTestId('tomato-aim-banner')).toBeHidden();
+    await expect(page.getByTestId('tomato-splat-p2')).toBeVisible({ timeout: 4_000 });
+    const portraitOverflow = await page.evaluate(() => document.documentElement.scrollWidth);
+    expect(portraitOverflow).toBeLessThanOrEqual(390);
+
     // Simulate closing/reopening APK via full navigation back to root '/'
     await page.goto('/');
     await expect(page.getByTestId('deal-overlay')).toBeHidden();

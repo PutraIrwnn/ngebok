@@ -99,11 +99,19 @@ test.describe('NGEBOK Online Multiplayer E2E', () => {
     await expect(guestPage.getByTestId('seat-p1')).toContainText('HostPutra');
     await expect(hostPage.getByTestId('seat-p2')).toContainText('GuestDewi');
 
-    // Host throws tomato at Guest -> flying tomato + splat emote bubble synced across both clients
+    // Opponent seats have NO individual tomato buttons until the single player-side button is clicked
+    await expect(hostPage.getByTestId('throw-tomato-p2')).toHaveCount(0);
+
+    // Host clicks their single tomato button -> target mode activates -> clicks Guest profile -> splat stain & bubble sync
+    await hostPage.getByTestId('tomato-mode-btn').click();
+    await expect(hostPage.getByTestId('tomato-aim-banner')).toBeVisible();
     await hostPage.getByTestId('throw-tomato-p2').click();
+    await expect(hostPage.getByTestId('tomato-aim-banner')).toBeHidden();
     await expect(guestPage.getByTestId('seat-emote-p2')).toContainText('Kena tomat HostPutra!', {
       timeout: 4000,
     });
+    await expect(hostPage.getByTestId('tomato-splat-p2')).toBeVisible();
+    await expect(guestPage.getByTestId('tomato-splat-p2')).toBeVisible();
 
     // Verify Voice Controls (Speaker & Mic/PTT toggle) render cleanly
     await expect(hostPage.getByTestId('voice-controls')).toBeVisible();
