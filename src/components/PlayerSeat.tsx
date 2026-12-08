@@ -1,0 +1,270 @@
+import { memo } from 'react';
+import { CheckCircle2, Cpu, Crown, Mic, Radio, ShieldAlert, Skull } from 'lucide-react';
+import { getBotAvatarId } from '../engine/botPersonalities';
+import type { GamePhase, PlayerState } from '../engine/types';
+import type { TableEmote } from '../network/emotes';
+import type { MicMode } from '../network/protocol';
+import type { AvatarId } from '../profile/profileStore';
+import { PlayerAvatar } from './PlayerAvatar';
+import { EmoteBubble } from './TableSocialControls';
+
+interface PlayerSeatProps {
+  player: PlayerState;
+  avatarId?: AvatarId;
+  phase: GamePhase;
+  isCurrentTurn: boolean;
+  isDealer: boolean;
+  isFixedDealer: boolean;
+  targetScore: number;
+  position: 'top' | 'left' | 'right';
+  thinkingLabel?: string;
+  isOffline?: boolean;
+  aiControlled?: boolean;
+  aiTakeoverReason?: 'OFFLINE' | 'AFK' | null;
+  activeEmote?: { emote: TableEmote; key: number } | null;
+  voiceMode?: MicMode;
+  isSpeaking?: boolean;
+}
+
+export const PlayerSeat = memo(function PlayerSeat({
+  player,
+  avatarId,
+  phase,
+  isCurrentTurn,
+  isDealer,
+  isFixedDealer,
+  targetScore,
+  position,
+  thinkingLabel,
+  isOffline = false,
+  aiControlled = false,
+  aiTakeoverReason = null,
+  activeEmote = null,
+  voiceMode = 'OFF',
+  isSpeaking = false,
+}: PlayerSeatProps) {
+  const isOpeningThinking =
+    phase === 'OPENING' && !player.hasOpened && !player.isBute;
+  const isHighlighted =
+    !player.isBute &&
+    ((phase === 'PLAYING' && isCurrentTurn) || isOpeningThinking);
+
+  const cardCount = player.hand.length;
+  const displayName = player.name.replace(/^Bot\s+/i, '');
+  const isTopSeat = position === 'top';
+
+  const containerClass = isTopSeat
+    ? 'w-full md:w-auto md:min-w-[210px] md:max-w-[340px] compact-land:!w-auto compact-land:max-w-[320px] rounded-xl md:rounded-full'
+    : 'w-full md:w-full compact-land:!w-[108px] rounded-xl compact-land:!rounded-xl';
+
+  const surfaceClass = player.isBute
+    ? 'bg-[#1a1111]/85 border-[#692f2b] opacity-85'
+    : phase === 'PLAYING' && isCurrentTurn
+      ? 'bg-[#13382a]/95 border-[#c69032] shadow-md'
+      : isOpeningThinking
+        ? 'bg-[#0f2b20]/90 border-[#785c3a]'
+        : 'bg-[#0a2118]/90 border-[#427c61]';
+
+  return (
+    <div
+      data-testid={`seat-${player.id}`}
+      className={`relative ${containerClass} border px-2 py-1.5 sm:px-3 sm:py-1.5 compact-land:!px-2 compact-land:!py-1 transition-colors duration-200 min-w-0 ${surfaceClass}`}
+    >
+      {activeEmote ? (
+        <div
+          key={activeEmote.key}
+          className={`pointer-events-none absolute left-1/2 -translate-x-1/2 z-40 ${
+            isTopSeat ? '-top-5 compact-land:top-full compact-land:mt-1' : '-top-5'
+          }`}
+        >
+          <EmoteBubble emote={activeEmote.emote} testId={`seat-emote-${player.id}`} />
+        </div>
+      ) : null}
+
+      <div
+        className={
+          isTopSeat
+            ? 'flex flex-col md:flex-row compact-land:!flex-row items-stretch md:items-center compact-land:!items-center justify-between gap-1 md:gap-2.5'
+            : 'flex flex-col items-stretch justify-between gap-1'
+        }
+      >
+        {/* Identity row: Avatar + Full Name */}
+        <div className="flex items-center gap-1.5 sm:gap-2 min-w-0 flex-1">
+          <div className="shrink-0 scale-90 md:scale-100 compact-land:scale-90 origin-left">
+            <PlayerAvatar
+              playerId={player.id}
+              avatarId={avatarId ?? getBotAvatarId(player.botPersonaId)}
+              size="sm"
+              isBute={player.isBute}
+              isActive={isHighlighted}
+            />
+          </div>
+
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center gap-1 min-w-0">
+              {isHighlighted ? (
+                <span
+                  className="w-1.5 h-1.5 rounded-full bg-[#e0a42b] shrink-0"
+                  aria-hidden="true"
+                />
+              ) : null}
+              <span className="font-display font-bold text-[11px] sm:text-[13px] compact-land:!text-[11px] text-[#f2ece0] truncate">
+                <span className="lg:hidden">{displayName}</span>
+                <span className="hidden lg:inline">{player.name}</span>
+              </span>
+            </div>
+
+            {isTopSeat ? (
+              <div className="hidden md:flex compact-land:!flex items-center gap-1.5 text-[10px] sm:text-[11px] compact-land:text-[10px] text-[#c2cfc7] whitespace-nowrap leading-tight">
+                <strong
+                  className={`font-mono-num ${
+                    player.totalScore >= targetScore
+                      ? 'text-[#f0b4ae]'
+                      : player.totalScore < 0
+                        ? 'text-[#b7d9c5]'
+                        : 'text-[#e7cf9e]'
+                  }`}
+                >
+                  {player.totalScore}p
+                </strong>
+                {player.deadCards.length > 0 ? (
+                  <span
+                    className="inline-flex items-center gap-0.5 text-[#f0b4ae]"
+                    title="Kartu Mati"
+                  >
+                    <Skull className="w-2.5 h-2.5" aria-hidden="true" />
+                    <span className="font-mono-num">{player.deadCards.length}</span>
+                  </span>
+                ) : null}
+                {isHighlighted && thinkingLabel ? (
+                  <span className="hidden lg:inline text-[#d4a03f] truncate max-w-[96px]">
+                    · {thinkingLabel}
+                  </span>
+                ) : null}
+              </div>
+            ) : null}
+          </div>
+        </div>
+
+        {/* Status + Compact Card Count Pill */}
+        <div
+          className={`flex items-center gap-1 shrink-0 ${
+            isTopSeat ? 'justify-between md:justify-end compact-land:!justify-end' : 'justify-between'
+          }`}
+        >
+          <strong
+            className={`${
+              isTopSeat ? 'md:hidden compact-land:!hidden' : 'inline'
+            } font-mono-num text-[10px] sm:text-[11px] leading-none ${
+              player.totalScore >= targetScore
+                ? 'text-[#f0b4ae]'
+                : player.totalScore < 0
+                  ? 'text-[#b7d9c5]'
+                  : 'text-[#e7cf9e]'
+            }`}
+          >
+            {player.totalScore}p
+          </strong>
+
+          <div className="flex items-center gap-1">
+          {player.hazriCheatUsedThisRound ? (
+            <span
+              title="Trik Curang Hazri: menyelipkan Joker ke-5"
+              className="inline-flex items-center px-1.5 py-0.5 rounded bg-[#421511] text-[#f9d79b] border border-[#b8463e] text-[9px] font-extrabold"
+            >
+              JK×5
+            </span>
+          ) : null}
+
+          {isDealer ? (
+            <span
+              title={isFixedDealer ? 'Ketua RT (langsung kocok)' : 'Pengocok Ronde Ini'}
+              className={`inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[9px] font-bold ${
+                isFixedDealer
+                  ? 'bg-[#c69032] text-[#1a110b]'
+                  : 'bg-[#2a1d11] text-[#e7cf9e] border border-[#785c3a]'
+              }`}
+            >
+              <Crown className="w-2.5 h-2.5" aria-hidden="true" />
+              <span className="hidden sm:inline compact-land:hidden">
+                {isFixedDealer ? 'RT' : 'Kocok'}
+              </span>
+            </span>
+          ) : null}
+
+          {player.isBute ? (
+            <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-[#361715] text-[#f0b4ae] border border-[#8e413b] text-[9px] font-bold">
+              <ShieldAlert className="w-2.5 h-2.5" aria-hidden="true" />
+              BUTE
+            </span>
+          ) : phase === 'OPENING' && player.hasOpened ? (
+            <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-[#15382a] text-[#c6dfd0] border border-[#529274] text-[9px] font-bold">
+              <CheckCircle2 className="w-2.5 h-2.5" aria-hidden="true" />
+              <span className="hidden sm:inline compact-land:hidden">Buka</span>
+            </span>
+          ) : null}
+
+          {!player.isBot && voiceMode !== 'OFF' ? (
+            <span
+              title={isSpeaking ? 'Sedang berbicara' : voiceMode === 'PTT' ? 'Push-to-Talk' : 'Mic aktif'}
+              className={`inline-flex items-center gap-0.5 px-1 py-0.5 rounded text-[9px] font-bold border ${
+                isSpeaking
+                  ? 'bg-[#c69032] text-[#1a110b] border-[#e7cf9e]'
+                  : 'bg-[#112c21] text-[#b7d9c5] border-[#529274]'
+              }`}
+            >
+              {voiceMode === 'PTT' && !isSpeaking ? (
+                <Radio className="w-2.5 h-2.5" aria-hidden="true" />
+              ) : (
+                <Mic className="w-2.5 h-2.5" aria-hidden="true" />
+              )}
+            </span>
+          ) : null}
+
+          {aiControlled ? (
+            <span
+              data-testid={`seat-ai-${player.id}`}
+              title={
+                aiTakeoverReason === 'OFFLINE' || isOffline
+                  ? 'Pemain terputus: Bot menjaga giliran hingga kembali'
+                  : 'Pemain AFK: Bot menjaga giliran hingga diambil alih'
+              }
+              className="inline-flex items-center gap-0.5 rounded bg-[#2e2010] border border-[#c69032] px-1 py-0.5 text-[9px] font-bold text-[#f5d07a]"
+            >
+              <Cpu className="w-2.5 h-2.5" aria-hidden="true" />
+              <span>{isOffline || aiTakeoverReason === 'OFFLINE' ? 'Bot·Off' : 'Bot·AFK'}</span>
+            </span>
+          ) : isOffline ? (
+            <span
+              data-testid={`seat-offline-${player.id}`}
+              title="Sinyal pemain terputus: menunggu menyambung kembali"
+              className="rounded bg-[#361715] border border-[#8e413b] px-1 py-0.5 text-[9px] font-bold text-[#f0b4ae]"
+            >
+              Reconn
+            </span>
+          ) : null}
+
+          {!player.isBute ? (
+            <span
+              aria-label={`${player.name} memegang ${cardCount} kartu tertutup`}
+              className="inline-flex items-center gap-1 rounded-md border border-[#529274] bg-[#081b14] px-1.5 py-0.5"
+            >
+              <span
+                className="w-2 h-3 rounded-[2px] border border-[#cfc6b4]/70 card-back-pattern shrink-0"
+                aria-hidden="true"
+              />
+              <strong
+                className={`font-mono-num text-[11px] font-extrabold leading-none ${
+                  cardCount <= 3 ? 'text-[#e0a42b]' : 'text-[#f2ece0]'
+                }`}
+              >
+                {cardCount}
+              </strong>
+            </span>
+          ) : null}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+});

@@ -1,0 +1,35 @@
+# Dependencies
+node_modules/
+
+# Build outputs & deploy archives
+dist/
+dist-server/
+*.tsbuildinfo
+*.tar.gz
+*.zip
+
+# Runtime server data (registered accounts & backups)
+data/
+
+# Test artifacts
+test-results/
+playwright-report/
+
+# Environment variables & private keys
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.crt
+*.secret
+
+# Local AI assistant / IDE tooling
+.agent/
+.agents/
+.claude/
+.gemini/
+
+# OS files
+.DS_Store
+Thumbs.db

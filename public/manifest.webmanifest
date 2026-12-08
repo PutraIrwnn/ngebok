@@ -1,0 +1,28 @@
+{
+  "id": "/",
+  "name": "NGEBOK - Kartu Remi 4 Pemain",
+  "short_name": "NGEBOK",
+  "description": "Permainan kartu remi 4 pemain tradisional Indonesia (Buka Seri, Poh, Bute, All-In Kembar) + Mabar Online.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "display_override": ["standalone", "minimal-ui"],
+  "orientation": "any",
+  "background_color": "#140d09",
+  "theme_color": "#140d09",
+  "categories": ["games", "entertainment"],
+  "icons": [
+    {
+      "src": "/icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}
