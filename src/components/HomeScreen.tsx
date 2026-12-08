@@ -29,6 +29,7 @@ import type { BotPersonaId, Card, SoloDifficulty } from '../engine/types';
 import type { OnlineRoomSnapshot, PublicPlayerDirectoryEntry } from '../network/protocol';
 import type { WsConnectionStatus } from '../network/multiplayerClient';
 import type { PlayerProfile } from '../profile/profileStore';
+import type { InspectablePlayerTarget } from './FriendProfileModal';
 import { OnlineLobbySection } from './OnlineLobbySection';
 import { PlayerAvatar } from './PlayerAvatar';
 import { PlayingCard } from './PlayingCard';
@@ -82,6 +83,9 @@ interface HomeScreenProps {
   onLeaveOnlineRoom: () => void;
   onInviteFriend?: (targetUserId: string) => void;
   onRefreshFriends?: () => void;
+  onSendFriendRequest?: (targetIdentifier: string) => Promise<string>;
+  onRespondFriendRequest?: (requesterUserId: string, accept: boolean) => Promise<string>;
+  onViewPlayerProfile?: (target: InspectablePlayerTarget) => void;
 }
 
 const SHOWCASE_CARDS: Card[] = [
@@ -141,6 +145,9 @@ export function HomeScreen({
   onLeaveOnlineRoom,
   onInviteFriend,
   onRefreshFriends,
+  onSendFriendRequest,
+  onRespondFriendRequest,
+  onViewPlayerProfile,
 }: HomeScreenProps) {
   return (
     <div
@@ -570,6 +577,9 @@ export function HomeScreen({
                 onInviteFriend={onInviteFriend}
                 onRefreshFriends={onRefreshFriends}
                 onOpenFriends={onOpenFriends ?? onOpenProfile}
+                onSendFriendRequest={onSendFriendRequest}
+                onRespondFriendRequest={onRespondFriendRequest}
+                onViewPlayerProfile={onViewPlayerProfile}
               />
             ) : (
               <div className="flex flex-wrap items-center gap-3 pt-1 sm:pt-2 compact-land:!pt-0">

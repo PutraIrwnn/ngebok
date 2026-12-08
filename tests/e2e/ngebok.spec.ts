@@ -385,4 +385,40 @@ test.describe('NGEBOK PC Web App E2E', () => {
     await page.getByTestId('profile-btn').click();
     await expect(page.getByTestId('toggle-owner-panel-btn')).toBeVisible();
   });
+
+  test('Restores active Solo match directly after APK/page close & shows opponent chat bubbles unclipped on Android portrait', async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto('/');
+
+    await page.getByTestId('bot-speed-cepat').click();
+    await page.getByTestId('solo-difficulty-extreme').click();
+    await page.getByTestId('start-game-btn').click();
+
+    const dealOverlay = page.getByTestId('deal-overlay');
+    await expect(dealOverlay).toBeVisible();
+    await expect(dealOverlay).toBeHidden({ timeout: 6_000 });
+    await expect(page.getByTestId('human-hand').locator('button')).toHaveCount(21);
+
+    // Wait briefly for an Extreme bot (e.g. Yoga) taunt bubble, and verify if visible it sits below the header unclipped
+    const botEmote = page.locator('[data-testid^="seat-emote-p2"], [data-testid^="seat-emote-p3"], [data-testid^="seat-emote-p4"]').first();
+    const appeared = await botEmote.waitFor({ state: 'visible', timeout: 5_000 }).then(() => true).catch(() => false);
+    if (appeared) {
+      const box = await botEmote.boundingBox();
+      const seatBox = await page.getByTestId('seat-p2').boundingBox();
+      expect(box && seatBox).toBeTruthy();
+      // Should appear below the opponent seat row (not upward behind the header!) and stay inside 390px width
+      expect(box!.y).toBeGreaterThanOrEqual(seatBox!.y + seatBox!.height - 2);
+      expect(box!.x).toBeGreaterThanOrEqual(0);
+      expect(box!.x + box!.width).toBeLessThanOrEqual(390);
+    }
+
+    // Simulate closing/reopening APK via full navigation back to root '/'
+    await page.goto('/');
+    await expect(page.getByTestId('deal-overlay')).toBeHidden();
+    await expect(page.getByTestId('home-screen')).toHaveCount(0);
+    await expect(page.getByTestId('human-hand')).toBeVisible();
+    await expect(page.getByTestId('human-hand').locator('button').first()).toBeVisible();
+  });
 });

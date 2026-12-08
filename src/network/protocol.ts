@@ -20,6 +20,8 @@ export interface OnlineSeatSummary {
   seatIndex: number;
   name: string;
   avatarId?: AvatarId;
+  userId?: string;
+  username?: string;
   isHost: boolean;
   isBot: boolean;
   connected: boolean;
@@ -53,6 +55,7 @@ export interface OnlineSessionCredentials {
   seatId: 'p1' | 'p2' | 'p3' | 'p4';
   sessionToken: string;
   wsUrl?: string;
+  inGame?: boolean;
   savedAt?: number;
 }
 
@@ -61,6 +64,8 @@ export interface PublicPlayerDirectoryEntry {
   displayName: string;
   username?: string;
   avatarId: AvatarId;
+  bio?: string;
+  stats?: ProfileStats;
   winRate: number;
   roundsPlayed: number;
   online: boolean;
@@ -102,6 +107,8 @@ export type ClientWsMessage =
       type: 'CREATE_ROOM';
       playerName: string;
       avatarId?: AvatarId;
+      userId?: string;
+      username?: string;
       targetScore: 100 | 150 | 200;
       wildcardPointValue?: number;
       botSpeedMs: number;
@@ -111,6 +118,8 @@ export type ClientWsMessage =
       roomCode: string;
       playerName: string;
       avatarId?: AvatarId;
+      userId?: string;
+      username?: string;
     }
   | {
       type: 'RECONNECT_ROOM';
@@ -124,6 +133,9 @@ export type ClientWsMessage =
   | {
       type: 'PLAYER_PRESENCE';
       active: boolean;
+    }
+  | {
+      type: 'PLAYER_ACTIVITY';
     }
   | {
       type: 'RESUME_CONTROL';
@@ -149,6 +161,10 @@ export type ClientWsMessage =
   | {
       type: 'SEND_EMOTE';
       emoteId: EmoteId;
+    }
+  | {
+      type: 'THROW_TOMATO';
+      targetSeatId: 'p1' | 'p2' | 'p3' | 'p4';
     }
   | {
       type: 'VOICE_STATE';
@@ -288,6 +304,14 @@ export type ServerWsMessage =
       seatId: 'p1' | 'p2' | 'p3' | 'p4';
       playerName: string;
       emoteId: EmoteId;
+      timestamp: number;
+    }
+  | {
+      type: 'TOMATO_THROWN';
+      fromSeatId: 'p1' | 'p2' | 'p3' | 'p4';
+      targetSeatId: 'p1' | 'p2' | 'p3' | 'p4';
+      fromName: string;
+      targetName: string;
       timestamp: number;
     }
   | {

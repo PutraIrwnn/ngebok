@@ -1,4 +1,13 @@
-export type EmoteId = 'laugh' | 'fire' | 'shock' | 'clap' | 'shush' | 'salty';
+export type EmoteId =
+  | 'laugh'
+  | 'colok'
+  | 'gc'
+  | 'hebat'
+  | 'fire'
+  | 'shock'
+  | 'clap'
+  | 'shush'
+  | 'salty';
 
 export interface TableEmote {
   id: EmoteId;
@@ -8,10 +17,13 @@ export interface TableEmote {
 
 export const TABLE_EMOTES: readonly TableEmote[] = [
   { id: 'laugh', emoji: '😂', label: 'Wkwk!' },
-  { id: 'fire', emoji: '🔥', label: 'Gas!' },
-  { id: 'shock', emoji: '😱', label: 'Waduh!' },
-  { id: 'clap', emoji: '👏', label: 'Mantap!' },
-  { id: 'shush', emoji: '🤫', label: 'Sstt...' },
+  { id: 'colok', emoji: '📌', label: 'Nyolok teroos' },
+  { id: 'gc', emoji: '⏳', label: 'Cepetan GC!' },
+  { id: 'hebat', emoji: '🫡', label: 'Mainnya Hebat' },
+  { id: 'fire', emoji: '🔥', label: 'Mau Habis!' },
+  { id: 'shock', emoji: '😱', label: 'Kena Bute!' },
+  { id: 'clap', emoji: '👏', label: 'Cakep!' },
+  { id: 'shush', emoji: '🤫', label: 'Simpen Poh!' },
   { id: 'salty', emoji: '😤', label: 'Buntu!' },
 ] as const;
 

@@ -99,6 +99,12 @@ test.describe('NGEBOK Online Multiplayer E2E', () => {
     await expect(guestPage.getByTestId('seat-p1')).toContainText('HostPutra');
     await expect(hostPage.getByTestId('seat-p2')).toContainText('GuestDewi');
 
+    // Host throws tomato at Guest -> flying tomato + splat emote bubble synced across both clients
+    await hostPage.getByTestId('throw-tomato-p2').click();
+    await expect(guestPage.getByTestId('seat-emote-p2')).toContainText('Kena tomat HostPutra!', {
+      timeout: 4000,
+    });
+
     // Verify Voice Controls (Speaker & Mic/PTT toggle) render cleanly
     await expect(hostPage.getByTestId('voice-controls')).toBeVisible();
     await expect(hostPage.getByTestId('voice-mic-mode-btn')).toContainText('Mic Mati');
@@ -138,6 +144,68 @@ test.describe('NGEBOK Online Multiplayer E2E', () => {
     await expect(guestPage.getByTestId('human-hand').locator('button')).toHaveCount(21);
 
     expect(errors).toEqual([]);
+
+    await hostContext.close();
+    await guestContext.close();
+  });
+
+  test('allows inspecting player profile and sending/accepting Add Friend directly inside Online Room', async ({
+    browser,
+  }) => {
+    const hostContext = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+    const guestContext = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+    const hostPage = await hostContext.newPage();
+    const guestPage = await guestContext.newPage();
+
+    // Create Host account
+    await hostPage.goto('/');
+    await hostPage.getByTestId('profile-btn').click();
+    await hostPage.getByTestId('profile-create-username').fill('host_room99');
+    await hostPage.getByTestId('profile-create-displayname').fill('HostRoom');
+    await hostPage.getByTestId('profile-create-submit').click();
+    await hostPage.getByTestId('close-profile-btn').click();
+
+    // Create Guest account with Bio
+    await guestPage.goto('/');
+    await guestPage.getByTestId('profile-btn').click();
+    await guestPage.getByTestId('profile-create-username').fill('guest_room99');
+    await guestPage.getByTestId('profile-create-displayname').fill('GuestRoom');
+    await guestPage.getByPlaceholder('misal: Anti Bute, Spesialis Kembar').fill('Spesialis Seri Panjang');
+    await guestPage.getByTestId('profile-create-submit').click();
+    await guestPage.getByTestId('close-profile-btn').click();
+
+    // Host creates Online Room on TEST_WS_URL
+    await hostPage.getByTestId('tab-online-btn').click();
+    await hostPage.getByRole('button', { name: 'Atur Server WS' }).click();
+    await hostPage.getByTestId('ws-url-input').fill(TEST_WS_URL);
+    await hostPage.getByTestId('create-room-btn').click();
+    const roomCodeEl = hostPage.getByTestId('online-room-code');
+    await expect(roomCodeEl).toBeVisible({ timeout: 8000 });
+    const roomCode = (await roomCodeEl.textContent())!.trim();
+
+    // Guest joins room on TEST_WS_URL
+    await guestPage.getByTestId('tab-online-btn').click();
+    await guestPage.getByRole('button', { name: 'Atur Server WS' }).click();
+    await guestPage.getByTestId('ws-url-input').fill(TEST_WS_URL);
+    await guestPage.getByTestId('join-room-input').fill(roomCode);
+    await guestPage.getByTestId('join-room-btn').click();
+    await expect(guestPage.getByTestId('online-waiting-room')).toBeVisible({ timeout: 8000 });
+
+    // Host sees Profil & Add Friend buttons on Guest's seat in lobby, opens Guest's profile modal & sends request
+    await expect(hostPage.getByTestId('lobby-seat-add-friend-p2')).toBeVisible({ timeout: 5000 });
+    await hostPage.getByTestId('lobby-seat-profile-p2').click();
+    await expect(hostPage.getByTestId('friend-profile-modal')).toBeVisible();
+    await expect(hostPage.getByTestId('friend-profile-modal')).toContainText('Spesialis Seri Panjang');
+    await hostPage.getByTestId('friend-profile-add-btn').click();
+    await expect(hostPage.getByTestId('friend-profile-modal')).toContainText('Batalkan', {
+      timeout: 5000,
+    });
+    await hostPage.getByTestId('close-friend-profile-btn').click();
+
+    // Guest receives live Accept button right on Host's seat in Room Lobby and confirms friendship
+    await expect(guestPage.getByTestId('lobby-seat-accept-friend-p1')).toBeVisible({ timeout: 5000 });
+    await guestPage.getByTestId('lobby-seat-accept-friend-p1').click();
+    await expect(guestPage.getByTestId('lobby-seat-p1')).toContainText('Teman', { timeout: 5000 });
 
     await hostContext.close();
     await guestContext.close();

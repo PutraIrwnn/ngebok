@@ -82,6 +82,8 @@ export function startNgebokServer(port = PORT, host = HOST) {
             manager.createRoom(conn, {
               playerName: parsed.playerName,
               avatarId: parsed.avatarId,
+              userId: parsed.userId,
+              username: parsed.username,
               targetScore: parsed.targetScore,
               wildcardPointValue: parsed.wildcardPointValue,
               botSpeedMs: parsed.botSpeedMs,
@@ -92,6 +94,8 @@ export function startNgebokServer(port = PORT, host = HOST) {
               roomCode: parsed.roomCode,
               playerName: parsed.playerName,
               avatarId: parsed.avatarId,
+              userId: parsed.userId,
+              username: parsed.username,
             });
             break;
           case 'RECONNECT_ROOM':
@@ -106,6 +110,9 @@ export function startNgebokServer(port = PORT, host = HOST) {
             break;
           case 'PLAYER_PRESENCE':
             manager.handlePlayerPresence(connId, Boolean(parsed.active));
+            break;
+          case 'PLAYER_ACTIVITY':
+            manager.handlePlayerActivity(connId);
             break;
           case 'RESUME_CONTROL':
             manager.resumeHumanControl(connId);
@@ -127,6 +134,9 @@ export function startNgebokServer(port = PORT, host = HOST) {
             break;
           case 'SEND_EMOTE':
             manager.handleSendEmote(connId, parsed.emoteId);
+            break;
+          case 'THROW_TOMATO':
+            manager.handleThrowTomato(connId, parsed.targetSeatId);
             break;
           case 'VOICE_STATE':
             manager.handleVoiceState(connId, parsed.voiceMode, parsed.isSpeaking);

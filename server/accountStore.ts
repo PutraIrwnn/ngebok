@@ -289,6 +289,30 @@ export class AccountStore {
     return Array.from(this.accountsByUserId.values());
   }
 
+  getPublicProfile(identifier: string): {
+    userId: string;
+    username: string;
+    displayName: string;
+    avatarId: AvatarId;
+    bio: string;
+    stats: ProfileStats;
+    winRate: number;
+    roundsPlayed: number;
+  } | null {
+    const rec = this.findRecord(identifier);
+    if (!rec) return null;
+    return {
+      userId: rec.userId,
+      username: rec.username,
+      displayName: rec.displayName,
+      avatarId: rec.avatarId,
+      bio: rec.bio,
+      stats: rec.stats,
+      winRate: getProfileWinRate(rec.stats),
+      roundsPlayed: rec.stats.roundsPlayed,
+    };
+  }
+
   checkRecoveryQuestion(identifier: string): {
     found: boolean;
     userId?: string;

@@ -84,6 +84,13 @@ export interface MultiplayerClientHandlers {
     emoteId: EmoteId;
     timestamp: number;
   }) => void;
+  onTomatoThrown?: (payload: {
+    fromSeatId: 'p1' | 'p2' | 'p3' | 'p4';
+    targetSeatId: 'p1' | 'p2' | 'p3' | 'p4';
+    fromName: string;
+    targetName: string;
+    timestamp: number;
+  }) => void;
   onRtcSignal?: (
     fromSeatId: 'p1' | 'p2' | 'p3' | 'p4',
     signal: RtcSignalPayload
@@ -268,6 +275,7 @@ export class MultiplayerClient {
           this.credentials = {
             ...msg.credentials,
             wsUrl: this.wsUrl,
+            inGame: msg.room.status === 'IN_GAME',
             savedAt: Date.now(),
           };
           saveOnlineSession(this.credentials);
@@ -275,6 +283,14 @@ export class MultiplayerClient {
           break;
         case 'ROOM_STATE':
           this.reconnectAttempts = 0;
+          if (this.credentials) {
+            this.credentials = {
+              ...this.credentials,
+              inGame: msg.room.status === 'IN_GAME',
+              savedAt: Date.now(),
+            };
+            saveOnlineSession(this.credentials);
+          }
           this.handlers.onRoomUpdate(msg.room);
           break;
         case 'EMOTE_BROADCAST':
@@ -282,6 +298,15 @@ export class MultiplayerClient {
             seatId: msg.seatId,
             playerName: msg.playerName,
             emoteId: msg.emoteId,
+            timestamp: msg.timestamp,
+          });
+          break;
+        case 'TOMATO_THROWN':
+          this.handlers.onTomatoThrown?.({
+            fromSeatId: msg.fromSeatId,
+            targetSeatId: msg.targetSeatId,
+            fromName: msg.fromName,
+            targetName: msg.targetName,
             timestamp: msg.timestamp,
           });
           break;

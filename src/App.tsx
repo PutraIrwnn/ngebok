@@ -14,6 +14,10 @@ import {
 } from 'lucide-react';
 import { soundEngine, type AudioSettings } from './audio/soundEngine';
 import { DealOverlay } from './components/DealOverlay';
+import {
+  FriendProfileModal,
+  type InspectablePlayerTarget,
+} from './components/FriendProfileModal';
 import { HandDock, type PendingPlacementChoice } from './components/HandDock';
 import { HomeScreen } from './components/HomeScreen';
 import { LeaderboardModal } from './components/LeaderboardModal';
@@ -63,6 +67,10 @@ import {
   submitOpeningRun,
 } from './engine/gameEngine';
 import { sortHandCards, type HandSortMode } from './engine/sort';
+import {
+  loadSavedSoloSession,
+  saveSoloSession,
+} from './engine/soloSession';
 import type {
   BotPersonaId,
   ExtremeTableEvent,
@@ -100,6 +108,7 @@ import type {
   ClientWsMessage,
   MicMode,
   OnlineRoomSnapshot,
+  OnlineSessionCredentials,
   PublicPlayerDirectoryEntry,
   ServerWsMessage,
 } from './network/protocol';
@@ -157,21 +166,39 @@ function readInitialFriendLink(): string {
 
 export function App() {
   const initialInviteCode = useMemo(() => readInitialInviteCode(), []);
+  const initialOnlineSession = useMemo<OnlineSessionCredentials | null>(() => {
+    const saved = loadSavedOnlineSession();
+    if (!saved) return null;
+    if (initialInviteCode && saved.roomCode !== initialInviteCode) return null;
+    return saved;
+  }, [initialInviteCode]);
+  const initialSoloSession = useMemo(() => {
+    if (initialInviteCode || initialOnlineSession) return null;
+    return loadSavedSoloSession();
+  }, [initialInviteCode, initialOnlineSession]);
+  const [reconnectingOnlineSession, setReconnectingOnlineSession] =
+    useState<OnlineSessionCredentials | null>(() => initialOnlineSession);
   const [pendingFriendLink, setPendingFriendLink] = useState<string>(() => readInitialFriendLink());
   const parsedPendingFriend = useMemo(
     () => (pendingFriendLink ? parseFriendInput(pendingFriendLink) : null),
     [pendingFriendLink]
   );
-  const [screen, setScreen] = useState<'HOME' | 'GAME'>('HOME');
-  const [playMode, setPlayMode] = useState<'SOLO' | 'ONLINE'>('SOLO');
-  const [lobbyTab, setLobbyTab] = useState<'SOLO' | 'ONLINE'>(() =>
-    initialInviteCode ? 'ONLINE' : 'SOLO'
+  const [screen, setScreen] = useState<'HOME' | 'GAME'>(() =>
+    initialSoloSession?.screen === 'GAME' ? 'GAME' : 'HOME'
   );
-  const [wsUrl, setWsUrl] = useState<string>(() => getDefaultWsUrl());
+  const [playMode, setPlayMode] = useState<'SOLO' | 'ONLINE'>(() =>
+    initialOnlineSession ? 'ONLINE' : 'SOLO'
+  );
+  const [lobbyTab, setLobbyTab] = useState<'SOLO' | 'ONLINE'>(() =>
+    initialInviteCode || initialOnlineSession ? 'ONLINE' : 'SOLO'
+  );
+  const [wsUrl, setWsUrl] = useState<string>(
+    () => initialOnlineSession?.wsUrl || getDefaultWsUrl()
+  );
   const [wsStatus, setWsStatus] = useState<WsConnectionStatus>('DISCONNECTED');
   const [onlineRoom, setOnlineRoom] = useState<OnlineRoomSnapshot | null>(null);
   const [onlineError, setOnlineError] = useState<string | null>(null);
-  const [hasActiveMatch, setHasActiveMatch] = useState(false);
+  const [hasActiveMatch, setHasActiveMatch] = useState(() => Boolean(initialSoloSession));
   const [profileState, setProfileState] = useState<ProfileRegistryState>(() => loadProfileState());
   const activeProfile = useMemo(() => getActiveProfile(profileState), [profileState]);
   const activeProfileRef = useRef<PlayerProfile | null>(activeProfile);
@@ -194,27 +221,49 @@ export function App() {
     fromName: string;
     roomCode: string;
   } | null>(null);
+  const [inspectedPlayer, setInspectedPlayer] = useState<InspectablePlayerTarget | null>(null);
+  const [flyingTomato, setFlyingTomato] = useState<{
+    id: string;
+    fromSeatId: string;
+    targetSeatId: string;
+  } | null>(null);
+  const [tomatoHitSeatId, setTomatoHitSeatId] = useState<string | null>(null);
+  const tomatoTimersRef = useRef<{ fly?: number; hit?: number }>({});
+  const lastActivitySentAtRef = useRef<number>(0);
   const [playerName, setPlayerName] = useState(() => {
+    if (initialSoloSession?.playerName) return initialSoloSession.playerName;
     const initial = getActiveProfile(loadProfileState());
     return initial?.displayName ?? 'Kamu';
   });
-  const [targetScore, setTargetScore] = useState<100 | 150 | 200>(150);
-  const [wildcardPointValue, setWildcardPointValue] = useState<number>(10);
-  const [botSpeedMs, setBotSpeedMs] = useState<number>(900);
-  const [soloDifficulty, setSoloDifficulty] = useState<SoloDifficulty>('MEDIUM');
-  const [extremeSquad, setExtremeSquad] = useState<[BotPersonaId, BotPersonaId, BotPersonaId]>([
-    'hazri',
-    'ikwan',
-    'yoga',
-  ]);
+  const [targetScore, setTargetScore] = useState<100 | 150 | 200>(
+    () => initialSoloSession?.targetScore ?? 150
+  );
+  const [wildcardPointValue, setWildcardPointValue] = useState<number>(
+    () => initialSoloSession?.wildcardPointValue ?? 10
+  );
+  const [botSpeedMs, setBotSpeedMs] = useState<number>(
+    () => initialSoloSession?.botSpeedMs ?? 900
+  );
+  const [soloDifficulty, setSoloDifficulty] = useState<SoloDifficulty>(
+    () => initialSoloSession?.soloDifficulty ?? 'MEDIUM'
+  );
+  const [extremeSquad, setExtremeSquad] = useState<[BotPersonaId, BotPersonaId, BotPersonaId]>(
+    () => initialSoloSession?.extremeSquad ?? ['hazri', 'ikwan', 'yoga']
+  );
   const [extremeBanner, setExtremeBanner] = useState<ExtremeTableEvent | null>(null);
-  const lastExtremeIdRef = useRef<string | null>(null);
-  const [gameState, setGameState] = useState<GameState>(() =>
-    createMatch({ targetScore: 150, wildcardPointValue: 10, soloDifficulty: 'MEDIUM' })
+  const lastExtremeIdRef = useRef<string | null>(
+    initialSoloSession?.gameState.lastExtremeEvent?.id ?? null
+  );
+  const [gameState, setGameState] = useState<GameState>(
+    () =>
+      initialSoloSession?.gameState ??
+      createMatch({ targetScore: 150, wildcardPointValue: 10, soloDifficulty: 'MEDIUM' })
   );
   const gameStateRef = useRef<GameState>(gameState);
   gameStateRef.current = gameState;
-  const [sortMode, setSortMode] = useState<HandSortMode>('DEALT');
+  const [sortMode, setSortMode] = useState<HandSortMode>(
+    () => initialSoloSession?.sortMode ?? 'DEALT'
+  );
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
   const [pendingPlacement, setPendingPlacement] =
     useState<PendingPlacementChoice | null>(null);
@@ -244,8 +293,17 @@ export function App() {
   const [isRedealAnim, setIsRedealAnim] = useState(false);
   const [recentMeldId, setRecentMeldId] = useState<string | null>(null);
   const [newlyAddedCardIds, setNewlyAddedCardIds] = useState<Set<string>>(() => new Set());
-  const prevMeldsCardsRef = useRef<Map<string, Set<string>>>(new Map());
-  const prevRedealCountRef = useRef(0);
+  const prevMeldsCardsRef = useRef<Map<string, Set<string>>>(
+    initialSoloSession
+      ? new Map(
+          initialSoloSession.gameState.tableMelds.map((m) => [
+            m.id,
+            new Set(m.cards.map((c) => c.id)),
+          ])
+        )
+      : new Map()
+  );
+  const prevRedealCountRef = useRef(initialSoloSession?.gameState.redealCount ?? 0);
   const [tossBurst, setTossBurst] = useState<{
     id: string;
     playerId: string;
@@ -254,7 +312,9 @@ export function App() {
   const [audioSettings, setAudioSettings] = useState<AudioSettings>(() =>
     soundEngine.getSettings()
   );
-  const lastSoundLogIdRef = useRef<string | null>(null);
+  const lastSoundLogIdRef = useRef<string | null>(
+    initialSoloSession?.gameState.logs.at(-1)?.id ?? null
+  );
   const [micMode, setMicMode] = useState<MicMode>('OFF');
   const [pttPressed, setPttPressed] = useState(false);
   const [isLocalSpeaking, setIsLocalSpeaking] = useState(false);
@@ -312,6 +372,28 @@ export function App() {
     [showCustomEmoteBubble]
   );
 
+  const triggerTomatoThrow = useCallback(
+    (fromSeatId: string, targetSeatId: string, fromName: string) => {
+      if (tomatoTimersRef.current.fly) window.clearTimeout(tomatoTimersRef.current.fly);
+      if (tomatoTimersRef.current.hit) window.clearTimeout(tomatoTimersRef.current.hit);
+      const id = `${Date.now()}-${Math.random()}`;
+      setFlyingTomato({ id, fromSeatId, targetSeatId });
+      setTomatoHitSeatId(null);
+
+      tomatoTimersRef.current.fly = window.setTimeout(() => {
+        setFlyingTomato((curr) => (curr?.id === id ? null : curr));
+        setTomatoHitSeatId(targetSeatId);
+        soundEngine.playTomatoSplat();
+        showCustomEmoteBubble(targetSeatId, '🍅', `Kena tomat ${fromName}!`, 2400);
+
+        tomatoTimersRef.current.hit = window.setTimeout(() => {
+          setTomatoHitSeatId((curr) => (curr === targetSeatId ? null : curr));
+        }, 700);
+      }, 480);
+    },
+    [showCustomEmoteBubble]
+  );
+
   // Initialize persistent WebSocket client, P2P Voice manager & auto-restore session
   useEffect(() => {
     const voice = new VoiceChatManager({
@@ -340,6 +422,9 @@ export function App() {
       onRoomUpdate: (room) => {
         setOnlineError(null);
         setOnlineRoom(room);
+        setReconnectingOnlineSession(null);
+        saveSoloSession(null);
+        setHasActiveMatch(false);
         setPlayMode('ONLINE');
         setLobbyTab('ONLINE');
         voice.syncPeers(room.yourSeatId, room.seats);
@@ -380,6 +465,9 @@ export function App() {
       },
       onEmote: (payload) => {
         showEmoteBubble(payload.seatId, payload.emoteId);
+      },
+      onTomatoThrown: (payload) => {
+        triggerTomatoThrow(payload.fromSeatId, payload.targetSeatId, payload.fromName);
       },
       onRtcSignal: (fromSeatId, signal) => {
         void voice.handleSignal(fromSeatId, signal);
@@ -438,6 +526,7 @@ export function App() {
         setPttPressed(false);
         setIsLocalSpeaking(false);
         setOnlineRoom(null);
+        setReconnectingOnlineSession(null);
         setPlayMode('SOLO');
         setOnlineError(reason);
         setIsDealing(false);
@@ -482,6 +571,8 @@ export function App() {
 
     const emoteTimers = emoteTimersRef.current;
     return () => {
+      if (tomatoTimersRef.current.fly) window.clearTimeout(tomatoTimersRef.current.fly);
+      if (tomatoTimersRef.current.hit) window.clearTimeout(tomatoTimersRef.current.hit);
       for (const t of emoteTimers.values()) {
         window.clearTimeout(t);
       }
@@ -727,16 +818,45 @@ export function App() {
   }, [playMode, onlineRoom]);
 
   const seatAvatarById = useMemo(() => {
-    const map = new Map<string, AvatarId>();
+    const seatMap = new Map<string, AvatarId>();
     if (playMode === 'ONLINE' && onlineRoom) {
       for (const s of onlineRoom.seats) {
-        if (s.avatarId) map.set(s.seatId, s.avatarId);
+        if (s.avatarId) seatMap.set(s.seatId, s.avatarId);
       }
     } else if (activeProfile) {
-      map.set('p1', activeProfile.avatarId);
+      seatMap.set('p1', activeProfile.avatarId);
+    }
+    return seatMap;
+  }, [playMode, onlineRoom, activeProfile]);
+
+  const onlineSeatById = useMemo(() => {
+    const map = new Map<string, OnlineRoomSnapshot['seats'][number]>();
+    if (playMode === 'ONLINE' && onlineRoom) {
+      for (const s of onlineRoom.seats) {
+        map.set(s.seatId, s);
+      }
     }
     return map;
-  }, [playMode, onlineRoom, activeProfile]);
+  }, [playMode, onlineRoom]);
+
+  const buildSeatInspectHandler = useCallback(
+    (seatId: string, fallbackName: string) => {
+      if (playMode !== 'ONLINE') return undefined;
+      const seat = onlineSeatById.get(seatId);
+      if (!seat || seat.isBot) return undefined;
+      return () => {
+        setInspectedPlayer({
+          userId: seat.userId,
+          displayName: seat.name ?? fallbackName,
+          username: seat.username,
+          avatarId: seat.avatarId,
+          online: seat.connected,
+          roomCode: onlineRoom?.roomCode ?? null,
+        });
+      };
+    },
+    [playMode, onlineSeatById, onlineRoom?.roomCode]
+  );
 
   const currentPlayer = gameState.players[gameState.currentTurnIndex]!;
   // During OPENING, human can open freely at any moment while bots/others are also sorting & opening!
@@ -966,7 +1086,16 @@ export function App() {
   }, []);
 
   // Stable interactive callbacks
+  const notifyOnlineActivity = useCallback(() => {
+    if (playModeRef.current !== 'ONLINE') return;
+    const nowMs = Date.now();
+    if (nowMs - lastActivitySentAtRef.current < 5000) return;
+    lastActivitySentAtRef.current = nowMs;
+    wsClientRef.current?.send({ type: 'PLAYER_ACTIVITY' });
+  }, []);
+
   const handleToggleCard = useCallback((cardId: string) => {
+    notifyOnlineActivity();
     setErrorToast(null);
     setPendingPlacement(null);
     setSelectedIds((prev) => {
@@ -977,7 +1106,7 @@ export function App() {
       soundEngine.playCardSelect(willSelect);
       return next;
     });
-  }, []);
+  }, [notifyOnlineActivity]);
 
   const handleClearSelection = useCallback(() => {
     setErrorToast(null);
@@ -1007,11 +1136,12 @@ export function App() {
   }, [rulesOpen, leaderboardOpen, pendingPlacement]);
 
   const handleToggleSort = useCallback(() => {
+    notifyOnlineActivity();
     soundEngine.playCardSort();
     setSortMode((prev) =>
       prev === 'DEALT' ? 'SUIT' : prev === 'SUIT' ? 'RANK' : 'DEALT'
     );
-  }, []);
+  }, [notifyOnlineActivity]);
 
   const runSafeEngineUpdate = useCallback(
     (fn: (prev: GameState) => GameState, onlineMsg?: ClientWsMessage) => {
@@ -1195,11 +1325,22 @@ export function App() {
       type: 'CREATE_ROOM',
       playerName: cleanName,
       avatarId: activeProfile?.avatarId,
+      userId: activeProfile?.userId,
+      username: activeProfile?.username,
       targetScore,
       wildcardPointValue,
       botSpeedMs,
     });
-  }, [playerName, activeProfile?.avatarId, wsUrl, targetScore, wildcardPointValue, botSpeedMs]);
+  }, [
+    playerName,
+    activeProfile?.avatarId,
+    activeProfile?.userId,
+    activeProfile?.username,
+    wsUrl,
+    targetScore,
+    wildcardPointValue,
+    botSpeedMs,
+  ]);
 
   const handleJoinOnlineRoom = useCallback(
     (roomCode: string) => {
@@ -1216,9 +1357,17 @@ export function App() {
         roomCode: code,
         playerName: cleanName,
         avatarId: activeProfile?.avatarId,
+        userId: activeProfile?.userId,
+        username: activeProfile?.username,
       });
     },
-    [playerName, activeProfile?.avatarId, wsUrl]
+    [
+      playerName,
+      activeProfile?.avatarId,
+      activeProfile?.userId,
+      activeProfile?.username,
+      wsUrl,
+    ]
   );
 
   const handleStartOnlineMatch = useCallback(() => {
@@ -1229,6 +1378,7 @@ export function App() {
 
   const handleChangeMicMode = useCallback(async (nextMode: MicMode) => {
     soundEngine.unlock();
+    voiceRef.current?.unlockAllPlayback();
     const actual = (await voiceRef.current?.setMicMode(nextMode)) ?? 'OFF';
     setMicMode(actual);
     setPttPressed(false);
@@ -1245,6 +1395,7 @@ export function App() {
   const handlePttPress = useCallback((pressed: boolean) => {
     if (micMode !== 'PTT') return;
     soundEngine.unlock();
+    voiceRef.current?.unlockAllPlayback();
     setPttPressed((prev) => {
       if (prev !== pressed) {
         soundEngine.playPttCue(pressed);
@@ -1259,6 +1410,9 @@ export function App() {
     setSpeakerEnabled((prev) => {
       const next = !prev;
       voiceRef.current?.setSpeakerEnabled(next);
+      if (next) {
+        voiceRef.current?.unlockAllPlayback();
+      }
       return next;
     });
   }, []);
@@ -1266,13 +1420,27 @@ export function App() {
   const handleSendEmote = useCallback(
     (emoteId: EmoteId) => {
       soundEngine.unlock();
+      notifyOnlineActivity();
       if (playModeRef.current === 'ONLINE') {
         wsClientRef.current?.send({ type: 'SEND_EMOTE', emoteId });
         return;
       }
       showEmoteBubble(myPlayerId, emoteId);
     },
-    [myPlayerId, showEmoteBubble]
+    [myPlayerId, notifyOnlineActivity, showEmoteBubble]
+  );
+
+  const handleThrowTomato = useCallback(
+    (targetSeatId: 'p1' | 'p2' | 'p3' | 'p4') => {
+      soundEngine.unlock();
+      notifyOnlineActivity();
+      if (playModeRef.current === 'ONLINE') {
+        wsClientRef.current?.send({ type: 'THROW_TOMATO', targetSeatId });
+        return;
+      }
+      triggerTomatoThrow(myPlayerId, targetSeatId, humanPlayer.name);
+    },
+    [humanPlayer.name, myPlayerId, notifyOnlineActivity, triggerTomatoThrow]
   );
 
   // Spacebar Push-to-Talk shortcut when micMode === 'PTT'
@@ -1306,6 +1474,7 @@ export function App() {
     setIsLocalSpeaking(false);
     wsClientRef.current?.leaveAndDisconnect();
     setOnlineRoom(null);
+    setReconnectingOnlineSession(null);
     setOnlineError(null);
     setPlayMode('SOLO');
     setIsDealing(false);
@@ -1596,7 +1765,42 @@ export function App() {
   }, [gameState.phase, gameState.lastRoundSummary]);
 
   // Persist career stats for the active local profile once per finished round
-  const lastRecordedRoundKeyRef = useRef<string | null>(null);
+  const lastRecordedRoundKeyRef = useRef<string | null>(
+    initialSoloSession?.gameState.phase === 'ROUND_OVER' && initialSoloSession.gameState.lastRoundSummary
+      ? `SOLO-solo-${initialSoloSession.gameState.lastRoundSummary.roundNumber}-${initialSoloSession.gameState.lastRoundSummary.scores
+          .map((s) => `${s.playerId}:${s.delta}`)
+          .join(',')}`
+      : null
+  );
+
+  // Persist active Solo match so closing/reopening APK returns straight to the running match
+  useEffect(() => {
+    if (playMode !== 'SOLO' || !hasActiveMatch) return;
+    saveSoloSession({
+      screen,
+      playerName,
+      targetScore,
+      wildcardPointValue,
+      botSpeedMs,
+      soloDifficulty,
+      extremeSquad,
+      sortMode,
+      gameState,
+      savedAt: Date.now(),
+    });
+  }, [
+    playMode,
+    hasActiveMatch,
+    screen,
+    playerName,
+    targetScore,
+    wildcardPointValue,
+    botSpeedMs,
+    soloDifficulty,
+    extremeSquad,
+    sortMode,
+    gameState,
+  ]);
   useEffect(() => {
     if (gameState.phase !== 'ROUND_OVER') return;
     const summary = gameState.lastRoundSummary;
@@ -1995,6 +2199,29 @@ export function App() {
     }
   }, []);
 
+  const handleInspectPlayerProfile = useCallback(
+    async (identifier: string): Promise<PublicPlayerDirectoryEntry | null> => {
+      const res = await sendOneShotWsRequest(wsUrl, {
+        type: 'LOOKUP_PLAYER',
+        userId: identifier,
+      });
+      if (res.type !== 'LOOKUP_RESULT') {
+        throw new Error('Respon profil pemain tidak valid.');
+      }
+      if (res.player) {
+        const found = res.player;
+        setFriendLiveMap((prev) => {
+          const next = new Map(prev);
+          next.set(found.userId, found);
+          return next;
+        });
+        setProfileState((prev) => syncFriendsSnapshot(prev, [found]));
+      }
+      return res.player;
+    },
+    [wsUrl]
+  );
+
   const handleRefreshFriendsStatus = useCallback(async () => {
     const current = activeProfileRef.current;
     if (!current) return;
@@ -2102,7 +2329,16 @@ export function App() {
       presenceAttemptKeyRef.current = null;
       return;
     }
-    if (!activeProfile || onlineRoom || wsStatus !== 'DISCONNECTED') return;
+    if (
+      !activeProfile ||
+      onlineRoom ||
+      reconnectingOnlineSession ||
+      wsStatus !== 'DISCONNECTED' ||
+      wsClientRef.current?.getCredentials() ||
+      loadSavedOnlineSession()
+    ) {
+      return;
+    }
 
     const attemptKey = `${activeProfile.userId}|${wsUrl}`;
     if (presenceAttemptKeyRef.current === attemptKey) return;
@@ -2117,7 +2353,15 @@ export function App() {
       winRate: getProfileWinRate(activeProfile.stats),
       roundsPlayed: activeProfile.stats.roundsPlayed,
     });
-  }, [screen, lobbyTab, activeProfile, onlineRoom, wsStatus, wsUrl]);
+  }, [
+    screen,
+    lobbyTab,
+    activeProfile,
+    onlineRoom,
+    reconnectingOnlineSession,
+    wsStatus,
+    wsUrl,
+  ]);
 
   // Sync active profile presence & backup to WebSocket server whenever connected or profile changes
   const lastServerSyncKeyRef = useRef<string>('');
@@ -2175,6 +2419,46 @@ export function App() {
     return () => window.clearInterval(timer);
   }, [wsStatus, activeProfile?.userId, friendIdsKey, screen, lobbyTab, profileOpen]);
 
+  if (screen === 'HOME' && reconnectingOnlineSession?.inGame && !onlineRoom) {
+    return (
+      <div
+        data-testid="online-reconnecting-screen"
+        className="min-h-[100dvh] w-full tabletop-felt flex items-center justify-center p-4 text-[#f2ece0]"
+      >
+        <div className="w-full max-w-sm rounded-2xl border border-[#785c3a] bg-[#1a110c]/95 p-5 shadow-2xl space-y-4 text-center">
+          <div className="inline-flex h-11 w-11 items-center justify-center rounded-xl bg-[#124232] border border-[#c69032] font-display font-extrabold text-sm text-[#f2ece0] mx-auto">
+            NB
+          </div>
+          <div className="space-y-1.5">
+            <h1 className="font-display text-lg font-extrabold text-[#f2ece0]">
+              Menyambung Kembali ke Meja
+            </h1>
+            <p className="text-xs text-[#dfd1b5]">
+              Memulihkan sesi Room{' '}
+              <strong className="font-mono-num text-[#e7cf9e]">
+                {reconnectingOnlineSession.roomCode}
+              </strong>{' '}
+              ({wsStatus === 'CONNECTING' ? 'menghubungkan server…' : 'mencoba ulang koneksi…'})
+            </p>
+          </div>
+          {onlineError ? (
+            <p className="rounded-lg border border-[#a84c42] bg-[#361715] px-3 py-2 text-xs text-[#f0b4ae]">
+              {onlineError}
+            </p>
+          ) : null}
+          <button
+            type="button"
+            data-testid="cancel-reconnect-btn"
+            onClick={handleLeaveOnlineRoom}
+            className="w-full min-h-[44px] rounded-xl border border-[#785c3a] bg-[#261912] px-4 py-2.5 text-xs font-bold text-[#ede5d4] hover:bg-[#332219] cursor-pointer"
+          >
+            Batal &amp; Kembali ke Beranda
+          </button>
+        </div>
+      </div>
+    );
+  }
+
   if (screen === 'HOME') {
     return (
       <>
@@ -2227,6 +2511,9 @@ export function App() {
           onLeaveOnlineRoom={handleLeaveOnlineRoom}
           onInviteFriend={handleInviteFriendToRoom}
           onRefreshFriends={() => void handleRefreshFriendsStatus()}
+          onSendFriendRequest={handleSendFriendRequest}
+          onRespondFriendRequest={handleRespondFriendRequest}
+          onViewPlayerProfile={(target) => setInspectedPlayer(target)}
         />
 
         <LeaderboardModal
@@ -2289,8 +2576,25 @@ export function App() {
           onRefreshFriendsStatus={() => void handleRefreshFriendsStatus()}
           onInviteFriend={handleInviteFriendToRoom}
           onJoinFriendRoom={handleJoinFriendRoom}
+          onViewPlayerProfile={(target) => setInspectedPlayer(target)}
           onAdminListAccounts={handleAdminListAccounts}
           onAdminResetPin={handleAdminResetPin}
+        />
+
+        <FriendProfileModal
+          target={inspectedPlayer}
+          onClose={() => setInspectedPlayer(null)}
+          activeProfile={activeProfile}
+          onlineLobbyRoomCode={
+            onlineRoom && onlineRoom.status === 'LOBBY' ? onlineRoom.roomCode : null
+          }
+          onInspectPlayer={handleInspectPlayerProfile}
+          onSendFriendRequest={handleSendFriendRequest}
+          onRespondFriendRequest={handleRespondFriendRequest}
+          onCancelFriendRequest={handleCancelFriendRequest}
+          onRemoveFriend={(uid) => void handleRemoveFriend(uid)}
+          onInviteFriend={handleInviteFriendToRoom}
+          onJoinFriendRoom={handleJoinFriendRoom}
         />
 
         <UpdateBanner
@@ -2679,6 +2983,42 @@ export function App() {
             );
           })() : null}
 
+          {/* Flying tomato throw animation across tabletop */}
+          {flyingTomato ? (() => {
+            const seatOffset = (seatId: string) => {
+              const idx = gameState.players.findIndex((p) => p.id === seatId);
+              const rel = idx >= 0 ? (idx - mySeatIndex + 4) % 4 : 0;
+              if (rel === 1) return { x: '-160px', y: '-35px' };
+              if (rel === 2) return { x: '0px', y: '-155px' };
+              if (rel === 3) return { x: '160px', y: '-35px' };
+              return { x: '0px', y: '165px' };
+            };
+            const from = seatOffset(flyingTomato.fromSeatId);
+            const to = seatOffset(flyingTomato.targetSeatId);
+            return (
+              <div
+                key={flyingTomato.id}
+                aria-hidden="true"
+                data-testid="flying-tomato"
+                className="pointer-events-none absolute inset-0 z-50 flex items-center justify-center"
+              >
+                <div
+                  style={
+                    {
+                      '--tom-from-x': from.x,
+                      '--tom-from-y': from.y,
+                      '--tom-to-x': to.x,
+                      '--tom-to-y': to.y,
+                    } as React.CSSProperties
+                  }
+                  className="text-3xl sm:text-4xl drop-shadow-2xl anim-tomato-fly"
+                >
+                  🍅
+                </div>
+              </div>
+            );
+          })() : null}
+
           {/* RESPONSIVE TABLE GRID */}
           <div className="flex-1 min-h-0 grid grid-cols-3 grid-rows-[auto_1fr] md:grid-cols-[138px_1fr_138px] lg:grid-cols-[168px_1fr_168px] md:grid-rows-[auto_1fr] compact-land:!grid-cols-[112px_1fr_112px] compact-land:!grid-rows-[auto_minmax(0,1fr)] items-start md:items-center compact-land:!items-stretch gap-1 md:gap-x-3 md:gap-y-1 compact-land:!gap-x-1.5 compact-land:!gap-y-0.5 my-0.5 compact-land:!my-0">
             {/* TOP SEAT */}
@@ -2701,6 +3041,9 @@ export function App() {
                 activeEmote={activeEmotes[topBot.id] ?? null}
                 voiceMode={seatVoiceById.get(topBot.id)?.voiceMode ?? 'OFF'}
                 isSpeaking={seatVoiceById.get(topBot.id)?.isSpeaking ?? false}
+                tomatoHit={tomatoHitSeatId === topBot.id}
+                onThrowTomato={() => handleThrowTomato(topBot.id as 'p1' | 'p2' | 'p3' | 'p4')}
+                onInspectPlayer={buildSeatInspectHandler(topBot.id, topBot.name)}
               />
             </div>
 
@@ -2724,6 +3067,9 @@ export function App() {
                 activeEmote={activeEmotes[leftBot.id] ?? null}
                 voiceMode={seatVoiceById.get(leftBot.id)?.voiceMode ?? 'OFF'}
                 isSpeaking={seatVoiceById.get(leftBot.id)?.isSpeaking ?? false}
+                tomatoHit={tomatoHitSeatId === leftBot.id}
+                onThrowTomato={() => handleThrowTomato(leftBot.id as 'p1' | 'p2' | 'p3' | 'p4')}
+                onInspectPlayer={buildSeatInspectHandler(leftBot.id, leftBot.name)}
               />
             </div>
 
@@ -2786,6 +3132,9 @@ export function App() {
                 activeEmote={activeEmotes[rightBot.id] ?? null}
                 voiceMode={seatVoiceById.get(rightBot.id)?.voiceMode ?? 'OFF'}
                 isSpeaking={seatVoiceById.get(rightBot.id)?.isSpeaking ?? false}
+                tomatoHit={tomatoHitSeatId === rightBot.id}
+                onThrowTomato={() => handleThrowTomato(rightBot.id as 'p1' | 'p2' | 'p3' | 'p4')}
+                onInspectPlayer={buildSeatInspectHandler(rightBot.id, rightBot.name)}
               />
             </div>
           </div>
@@ -2941,6 +3290,22 @@ export function App() {
           {orientationNotice}
         </div>
       ) : null}
+
+      <FriendProfileModal
+        target={inspectedPlayer}
+        onClose={() => setInspectedPlayer(null)}
+        activeProfile={activeProfile}
+        onlineLobbyRoomCode={
+          onlineRoom && onlineRoom.status === 'LOBBY' ? onlineRoom.roomCode : null
+        }
+        onInspectPlayer={handleInspectPlayerProfile}
+        onSendFriendRequest={handleSendFriendRequest}
+        onRespondFriendRequest={handleRespondFriendRequest}
+        onCancelFriendRequest={handleCancelFriendRequest}
+        onRemoveFriend={(uid) => void handleRemoveFriend(uid)}
+        onInviteFriend={handleInviteFriendToRoom}
+        onJoinFriendRoom={handleJoinFriendRoom}
+      />
     </div>
   );
 }

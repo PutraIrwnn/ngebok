@@ -352,6 +352,32 @@ export class NgebokSoundEngine {
     osc.stop(now + 0.18);
   }
 
+  public playTomatoSplat(): void {
+    const ctx = this.getReadySfxContext();
+    if (!ctx || !this.sfxGain) return;
+
+    const now = ctx.currentTime;
+    this.triggerNoiseBurst(ctx, this.sfxGain, now, {
+      duration: 0.14,
+      filterFreq: 780,
+      filterType: 'bandpass',
+      q: 1.8,
+      gain: 0.28,
+    });
+
+    const osc = ctx.createOscillator();
+    const g = ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(340, now);
+    osc.frequency.exponentialRampToValueAtTime(88, now + 0.12);
+    g.gain.setValueAtTime(0.0001, now);
+    g.gain.linearRampToValueAtTime(0.22, now + 0.012);
+    g.gain.exponentialRampToValueAtTime(0.0001, now + 0.14);
+    osc.connect(g).connect(this.sfxGain);
+    osc.start(now);
+    osc.stop(now + 0.15);
+  }
+
   public playBute(): void {
     const ctx = this.getReadySfxContext();
     if (!ctx || !this.sfxGain) return;
@@ -463,6 +489,25 @@ export class NgebokSoundEngine {
         const pitches = [587.33, 739.99, 587.33, 783.99];
         pitches.forEach((freq, idx) => {
           this.triggerMarimbaNote(ctx, this.sfxGain!, freq, now + idx * 0.07, 0.14, 0.16);
+        });
+        break;
+      }
+      case 'colok': {
+        this.triggerMarimbaNote(ctx, this.sfxGain, 659.25, now, 0.12, 0.17);
+        this.triggerMarimbaNote(ctx, this.sfxGain, 880, now + 0.08, 0.14, 0.17);
+        this.triggerMarimbaNote(ctx, this.sfxGain, 987.77, now + 0.16, 0.16, 0.18);
+        break;
+      }
+      case 'gc': {
+        this.triggerMarimbaNote(ctx, this.sfxGain, 987.77, now, 0.09, 0.19);
+        this.triggerMarimbaNote(ctx, this.sfxGain, 1318.51, now + 0.09, 0.12, 0.21);
+        this.triggerMarimbaNote(ctx, this.sfxGain, 1318.51, now + 0.19, 0.14, 0.21);
+        break;
+      }
+      case 'hebat': {
+        const notes = [523.25, 659.25, 783.99, 1046.5];
+        notes.forEach((freq, idx) => {
+          this.triggerMarimbaNote(ctx, this.sfxGain!, freq, now + idx * 0.06, 0.24, 0.17);
         });
         break;
       }

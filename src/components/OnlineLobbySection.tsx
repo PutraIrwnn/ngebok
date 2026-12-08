@@ -3,6 +3,7 @@ import {
   Check,
   Copy,
   Crown,
+  Eye,
   LogIn,
   LogOut,
   Play,
@@ -10,6 +11,7 @@ import {
   Radio,
   RefreshCw,
   Send,
+  UserCheck,
   UserPlus,
   Wifi,
   WifiOff,
@@ -17,6 +19,7 @@ import {
 import type { OnlineRoomSnapshot, PublicPlayerDirectoryEntry } from '../network/protocol';
 import type { WsConnectionStatus } from '../network/multiplayerClient';
 import type { PlayerProfile } from '../profile/profileStore';
+import type { InspectablePlayerTarget } from './FriendProfileModal';
 import { PlayerAvatar } from './PlayerAvatar';
 
 interface OnlineLobbySectionProps {
@@ -35,6 +38,9 @@ interface OnlineLobbySectionProps {
   onInviteFriend?: (targetUserId: string) => void;
   onRefreshFriends?: () => void;
   onOpenFriends?: () => void;
+  onSendFriendRequest?: (targetIdentifier: string) => Promise<string>;
+  onRespondFriendRequest?: (requesterUserId: string, accept: boolean) => Promise<string>;
+  onViewPlayerProfile?: (target: InspectablePlayerTarget) => void;
 }
 
 export function OnlineLobbySection({
@@ -53,11 +59,44 @@ export function OnlineLobbySection({
   onInviteFriend,
   onRefreshFriends,
   onOpenFriends,
+  onSendFriendRequest,
+  onRespondFriendRequest,
+  onViewPlayerProfile,
 }: OnlineLobbySectionProps) {
   const [joinCode, setJoinCode] = useState(initialJoinCode);
   const [showServerInput, setShowServerInput] = useState(false);
   const [copied, setCopied] = useState(false);
   const [invitedFriendIds, setInvitedFriendIds] = useState<Record<string, boolean>>({});
+  const [seatFriendBusy, setSeatFriendBusy] = useState<Record<string, boolean>>({});
+  const [seatFriendNotice, setSeatFriendNotice] = useState<string | null>(null);
+
+  const handleSeatAddFriend = async (userId: string, displayName: string) => {
+    if (!onSendFriendRequest) return;
+    setSeatFriendBusy((prev) => ({ ...prev, [userId]: true }));
+    setSeatFriendNotice(null);
+    try {
+      const msg = await onSendFriendRequest(userId);
+      setSeatFriendNotice(msg || `Permintaan berteman dikirim ke ${displayName}.`);
+    } catch (err) {
+      setSeatFriendNotice(err instanceof Error ? err.message : 'Gagal mengirim permintaan berteman.');
+    } finally {
+      setSeatFriendBusy((prev) => ({ ...prev, [userId]: false }));
+    }
+  };
+
+  const handleSeatAcceptFriend = async (userId: string) => {
+    if (!onRespondFriendRequest) return;
+    setSeatFriendBusy((prev) => ({ ...prev, [userId]: true }));
+    setSeatFriendNotice(null);
+    try {
+      const msg = await onRespondFriendRequest(userId, true);
+      setSeatFriendNotice(msg || 'Pertemanan dikonfirmasi!');
+    } catch (err) {
+      setSeatFriendNotice(err instanceof Error ? err.message : 'Gagal menerima permintaan.');
+    } finally {
+      setSeatFriendBusy((prev) => ({ ...prev, [userId]: false }));
+    }
+  };
 
   const triggerInviteFriend = (userId: string) => {
     if (!onInviteFriend) return;
@@ -133,14 +172,41 @@ export function OnlineLobbySection({
         </div>
 
         {/* 4 Seats Status */}
-        <div className="grid grid-cols-2 gap-2">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
           {onlineRoom.seats.map((seat) => {
             const isYou = seat.seatId === onlineRoom.yourSeatId;
+            const seatUserId = seat.userId;
+            const isFriend = Boolean(
+              activeProfile &&
+                seatUserId &&
+                activeProfile.friends.some((f) => f.userId === seatUserId)
+            );
+            const isIncoming = Boolean(
+              activeProfile &&
+                seatUserId &&
+                activeProfile.incomingFriendRequests?.some((r) => r.userId === seatUserId)
+            );
+            const isOutgoing = Boolean(
+              activeProfile &&
+                seatUserId &&
+                activeProfile.outgoingFriendRequests?.some((r) => r.userId === seatUserId)
+            );
+            const canAdd = Boolean(
+              activeProfile &&
+                seatUserId &&
+                seatUserId !== activeProfile.userId &&
+                !isFriend &&
+                !isIncoming &&
+                !isOutgoing &&
+                onSendFriendRequest
+            );
+            const busy = Boolean(seatUserId && seatFriendBusy[seatUserId]);
+
             return (
               <div
                 key={seat.seatId}
                 data-testid={`lobby-seat-${seat.seatId}`}
-                className={`rounded-lg border px-2.5 py-2 flex items-center gap-2 ${
+                className={`rounded-lg border px-2.5 py-2 flex items-center justify-between gap-2 ${
                   !seat.isBot
                     ? isYou
                       ? 'border-[#c69032] bg-[#16362a]'
@@ -148,30 +214,103 @@ export function OnlineLobbySection({
                     : 'border-[#332219] bg-[#120b07]/70 opacity-85'
                 }`}
               >
-                <PlayerAvatar playerId={seat.seatId} size="sm" isActive={isYou} />
-                <div className="min-w-0 flex-1">
-                  <div className="flex items-center gap-1">
-                    <span className="font-display font-bold text-xs text-[#f2ece0] truncate">
-                      {seat.isBot ? `Kursi ${seat.seatIndex + 1} (Bot AI)` : seat.name}
+                <div className="flex items-center gap-2 min-w-0 flex-1">
+                  <PlayerAvatar
+                    playerId={seat.seatId}
+                    avatarId={seat.avatarId}
+                    size="sm"
+                    isActive={isYou}
+                  />
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-1">
+                      <span className="font-display font-bold text-xs text-[#f2ece0] truncate">
+                        {seat.isBot ? `Kursi ${seat.seatIndex + 1} (Bot AI)` : seat.name}
+                      </span>
+                      {seat.isHost ? (
+                        <Crown className="w-3 h-3 text-[#d4a03f] shrink-0" aria-hidden="true" />
+                      ) : null}
+                    </div>
+                    <span className="block text-[10px] text-[#c2cfc7] truncate">
+                      {seat.isBot
+                        ? 'Diisi Bot saat mulai'
+                        : isYou
+                          ? 'Kamu • Siap'
+                          : seat.connected
+                            ? 'Online • Siap'
+                            : 'Offline'}
                     </span>
-                    {seat.isHost ? (
-                      <Crown className="w-3 h-3 text-[#d4a03f] shrink-0" aria-hidden="true" />
+                  </div>
+                </div>
+
+                {!seat.isBot && !isYou ? (
+                  <div className="flex items-center gap-1 shrink-0">
+                    {seatUserId && onViewPlayerProfile ? (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onViewPlayerProfile({
+                            userId: seatUserId,
+                            displayName: seat.name,
+                            username: seat.username,
+                            avatarId: seat.avatarId,
+                            online: seat.connected,
+                            roomCode: onlineRoom.roomCode,
+                          })
+                        }
+                        data-testid={`lobby-seat-profile-${seat.seatId}`}
+                        title={`Lihat profil ${seat.name}`}
+                        aria-label={`Lihat profil ${seat.name}`}
+                        className="min-h-[34px] inline-flex items-center gap-1 rounded-md border border-[#529274]/60 bg-[#0b2017] px-2 text-[10px] font-bold text-[#c6dfd0] hover:bg-[#143728] cursor-pointer"
+                      >
+                        <Eye className="w-3 h-3" aria-hidden="true" />
+                        Profil
+                      </button>
+                    ) : null}
+
+                    {isFriend ? (
+                      <span className="inline-flex items-center gap-0.5 rounded-md border border-[#529274] bg-[#123d2d] px-2 py-1 text-[10px] font-bold text-[#b7d9c5]">
+                        <UserCheck className="w-3 h-3" aria-hidden="true" />
+                        Teman
+                      </span>
+                    ) : isIncoming && seatUserId && onRespondFriendRequest ? (
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => void handleSeatAcceptFriend(seatUserId)}
+                        data-testid={`lobby-seat-accept-friend-${seat.seatId}`}
+                        className="min-h-[34px] inline-flex items-center gap-1 rounded-md bg-[#e0a42b] px-2 text-[10px] font-extrabold text-[#1d120c] hover:bg-[#ebb340] disabled:opacity-60 cursor-pointer"
+                      >
+                        Terima
+                      </button>
+                    ) : isOutgoing ? (
+                      <span className="rounded-md border border-[#785c3a] bg-[#261912] px-2 py-1 text-[10px] font-semibold text-[#e7cf9e]">
+                        Terkirim
+                      </span>
+                    ) : canAdd && seatUserId ? (
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => void handleSeatAddFriend(seatUserId, seat.name)}
+                        data-testid={`lobby-seat-add-friend-${seat.seatId}`}
+                        aria-label={`Add friend ${seat.name}`}
+                        className="min-h-[34px] inline-flex items-center gap-1 rounded-md bg-[#c69032] px-2 text-[10px] font-extrabold text-[#1a110b] hover:bg-[#e0a42b] disabled:opacity-60 cursor-pointer"
+                      >
+                        <UserPlus className="w-3 h-3" aria-hidden="true" />
+                        {busy ? '...' : 'Add'}
+                      </button>
                     ) : null}
                   </div>
-                  <span className="block text-[10px] text-[#c2cfc7]">
-                    {seat.isBot
-                      ? 'Diisi Bot saat mulai'
-                      : isYou
-                        ? 'Kamu • Siap'
-                        : seat.connected
-                          ? 'Online • Siap'
-                          : 'Offline'}
-                  </span>
-                </div>
+                ) : null}
               </div>
             );
           })}
         </div>
+
+        {seatFriendNotice ? (
+          <p className="rounded-lg border border-[#529274]/60 bg-[#102b20] px-3 py-1.5 text-[11px] font-semibold text-[#c6dfd0]">
+            {seatFriendNotice}
+          </p>
+        ) : null}
 
         {/* Inline Invite Confirmed Friends Panel */}
         <div
@@ -239,7 +378,24 @@ export function OnlineLobbySection({
                       data-testid={`lobby-friend-row-${friend.userId}`}
                       className="flex items-center justify-between gap-2 rounded-lg border border-[#3a261a] bg-[#1a110c] px-2.5 py-1.5"
                     >
-                      <div className="flex items-center gap-2 min-w-0">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onViewPlayerProfile?.({
+                            userId: friend.userId,
+                            displayName: shownName,
+                            username: live?.username ?? friend.username,
+                            avatarId: shownAvatar,
+                            winRate: live?.winRate ?? friend.winRate,
+                            roundsPlayed: live?.roundsPlayed ?? friend.roundsPlayed,
+                            online: isOnline,
+                            roomCode: friendRoom,
+                          })
+                        }
+                        data-testid={`lobby-friend-profile-${friend.userId}`}
+                        className="flex items-center gap-2 min-w-0 text-left cursor-pointer hover:opacity-90"
+                        title={`Lihat profil ${shownName}`}
+                      >
                         <PlayerAvatar
                           playerId="p1"
                           avatarId={shownAvatar}
@@ -247,7 +403,7 @@ export function OnlineLobbySection({
                           isActive={isOnline}
                         />
                         <div className="min-w-0">
-                          <span className="block font-display text-xs font-bold text-[#f2ece0] truncate">
+                          <span className="block font-display text-xs font-bold text-[#f2ece0] truncate underline-offset-2 hover:underline">
                             {shownName}
                           </span>
                           <span
@@ -264,7 +420,7 @@ export function OnlineLobbySection({
                                   : 'Offline'}
                           </span>
                         </div>
-                      </div>
+                      </button>
 
                       {inThisRoom ? (
                         <span className="rounded bg-[#123d2d] border border-[#529274] px-2 py-0.5 text-[10px] font-bold text-[#c6dfd0] shrink-0">

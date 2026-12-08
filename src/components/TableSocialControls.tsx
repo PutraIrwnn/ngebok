@@ -139,7 +139,7 @@ export function EmotePickerButton({ onSendEmote }: EmotePickerButtonProps) {
     const btn = btnRef.current;
     if (!btn || typeof window === 'undefined') return;
     const rect = btn.getBoundingClientRect();
-    const popoverWidth = 224; // w-56
+    const popoverWidth = 256; // w-64
     const clampedLeft = Math.max(
       8,
       Math.min(window.innerWidth - popoverWidth - 8, rect.left)
@@ -192,7 +192,7 @@ export function EmotePickerButton({ onSendEmote }: EmotePickerButtonProps) {
               left: `${popoverCoords.left}px`,
               bottom: `${popoverCoords.bottom}px`,
             }}
-            className="fixed z-50 w-56 rounded-xl border border-[#785c3a] bg-[#1a110c] p-2 shadow-2xl grid grid-cols-3 gap-1.5"
+            className="fixed z-50 w-64 rounded-xl border border-[#785c3a] bg-[#1a110c] p-2 shadow-2xl grid grid-cols-3 gap-1.5"
           >
             {TABLE_EMOTES.map((em) => (
               <button
@@ -203,10 +203,10 @@ export function EmotePickerButton({ onSendEmote }: EmotePickerButtonProps) {
                   onSendEmote(em.id);
                   setOpen(false);
                 }}
-                className="min-h-[44px] flex flex-col items-center justify-center rounded-lg border border-[#785c3a] bg-[#120b07] px-1.5 py-1 text-center hover:border-[#c69032] hover:bg-[#241710] cursor-pointer touch-manipulation transition-colors"
+                className="min-h-[44px] flex flex-col items-center justify-center rounded-lg border border-[#785c3a] bg-[#120b07] px-1 py-1 text-center hover:border-[#c69032] hover:bg-[#241710] cursor-pointer touch-manipulation transition-colors"
               >
                 <span className="text-base leading-none">{em.emoji}</span>
-                <span className="text-[10px] font-semibold text-[#e7cf9e] mt-0.5 leading-none">
+                <span className="text-[10px] font-semibold text-[#e7cf9e] mt-0.5 leading-tight">
                   {em.label}
                 </span>
               </button>
@@ -228,10 +228,10 @@ export function EmoteBubble({
   return (
     <div
       data-testid={testId}
-      className="pointer-events-none z-40 inline-flex items-center gap-1 rounded-full border border-[#c69032] bg-[#1d120c] px-2.5 py-1 shadow-xl anim-emote-pop"
+      className="pointer-events-none z-40 inline-flex items-center gap-1.5 w-max max-w-[175px] sm:max-w-[240px] rounded-2xl border border-[#c69032] bg-[#1d120c] px-2.5 py-1 shadow-xl anim-emote-pop"
     >
-      <span className="text-base leading-none">{emote.emoji}</span>
-      <span className="text-[11px] font-extrabold text-[#f2ece0] whitespace-nowrap">
+      <span className="text-base leading-none shrink-0">{emote.emoji}</span>
+      <span className="text-[11px] leading-tight font-extrabold text-[#f2ece0] whitespace-normal text-left">
         {emote.label}
       </span>
     </div>

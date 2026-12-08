@@ -24,6 +24,9 @@ interface PlayerSeatProps {
   activeEmote?: { emote: TableEmote; key: number } | null;
   voiceMode?: MicMode;
   isSpeaking?: boolean;
+  tomatoHit?: boolean;
+  onInspectPlayer?: () => void;
+  onThrowTomato?: () => void;
 }
 
 export const PlayerSeat = memo(function PlayerSeat({
@@ -42,6 +45,9 @@ export const PlayerSeat = memo(function PlayerSeat({
   activeEmote = null,
   voiceMode = 'OFF',
   isSpeaking = false,
+  tomatoHit = false,
+  onInspectPlayer,
+  onThrowTomato,
 }: PlayerSeatProps) {
   const isOpeningThinking =
     phase === 'OPENING' && !player.hasOpened && !player.isBute;
@@ -57,13 +63,22 @@ export const PlayerSeat = memo(function PlayerSeat({
     ? 'w-full md:w-auto md:min-w-[210px] md:max-w-[340px] compact-land:!w-auto compact-land:max-w-[320px] rounded-xl md:rounded-full'
     : 'w-full md:w-full compact-land:!w-[108px] rounded-xl compact-land:!rounded-xl';
 
-  const surfaceClass = player.isBute
-    ? 'bg-[#1a1111]/85 border-[#692f2b] opacity-85'
-    : phase === 'PLAYING' && isCurrentTurn
-      ? 'bg-[#13382a]/95 border-[#c69032] shadow-md'
-      : isOpeningThinking
-        ? 'bg-[#0f2b20]/90 border-[#785c3a]'
-        : 'bg-[#0a2118]/90 border-[#427c61]';
+  const surfaceClass = tomatoHit
+    ? 'bg-[#3c1512]/95 border-[#e05b4f] ring-2 ring-[#e05b4f]/80 shadow-lg'
+    : player.isBute
+      ? 'bg-[#1a1111]/85 border-[#692f2b] opacity-85'
+      : phase === 'PLAYING' && isCurrentTurn
+        ? 'bg-[#13382a]/95 border-[#c69032] shadow-md'
+        : isOpeningThinking
+          ? 'bg-[#0f2b20]/90 border-[#785c3a]'
+          : 'bg-[#0a2118]/90 border-[#427c61]';
+
+  const emoteAnchorClass =
+    position === 'top'
+      ? 'top-full mt-1.5 left-1/2 -translate-x-1/2'
+      : position === 'left'
+        ? 'top-full mt-1.5 left-0 md:top-auto md:bottom-full md:mb-1.5 md:mt-0 compact-land:top-full compact-land:bottom-auto compact-land:mt-1 compact-land:mb-0'
+        : 'top-full mt-1.5 right-0 md:top-auto md:bottom-full md:mb-1.5 md:mt-0 compact-land:top-full compact-land:bottom-auto compact-land:mt-1 compact-land:mb-0';
 
   return (
     <div
@@ -73,9 +88,7 @@ export const PlayerSeat = memo(function PlayerSeat({
       {activeEmote ? (
         <div
           key={activeEmote.key}
-          className={`pointer-events-none absolute left-1/2 -translate-x-1/2 z-40 ${
-            isTopSeat ? '-top-5 compact-land:top-full compact-land:mt-1' : '-top-5'
-          }`}
+          className={`pointer-events-none absolute z-40 ${emoteAnchorClass}`}
         >
           <EmoteBubble emote={activeEmote.emote} testId={`seat-emote-${player.id}`} />
         </div>
@@ -88,63 +101,129 @@ export const PlayerSeat = memo(function PlayerSeat({
             : 'flex flex-col items-stretch justify-between gap-1'
         }
       >
-        {/* Identity row: Avatar + Full Name */}
-        <div className="flex items-center gap-1.5 sm:gap-2 min-w-0 flex-1">
-          <div className="shrink-0 scale-90 md:scale-100 compact-land:scale-90 origin-left">
-            <PlayerAvatar
-              playerId={player.id}
-              avatarId={avatarId ?? getBotAvatarId(player.botPersonaId)}
-              size="sm"
-              isBute={player.isBute}
-              isActive={isHighlighted}
-            />
-          </div>
-
-          <div className="min-w-0 flex-1">
-            <div className="flex items-center gap-1 min-w-0">
-              {isHighlighted ? (
-                <span
-                  className="w-1.5 h-1.5 rounded-full bg-[#e0a42b] shrink-0"
-                  aria-hidden="true"
-                />
-              ) : null}
-              <span className="font-display font-bold text-[11px] sm:text-[13px] compact-land:!text-[11px] text-[#f2ece0] truncate">
-                <span className="lg:hidden">{displayName}</span>
-                <span className="hidden lg:inline">{player.name}</span>
-              </span>
+        {/* Identity row: Avatar + Full Name (clickable to view player profile in Online rooms) */}
+        {onInspectPlayer ? (
+          <button
+            type="button"
+            onClick={onInspectPlayer}
+            data-testid={`seat-profile-${player.id}`}
+            title={`Lihat profil & tambah teman ${player.name}`}
+            aria-label={`Lihat profil ${player.name}`}
+            className="flex items-center gap-1.5 sm:gap-2 min-w-0 flex-1 text-left cursor-pointer hover:opacity-90 rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#c69032]"
+          >
+            <div className="shrink-0 scale-90 md:scale-100 compact-land:scale-90 origin-left">
+              <PlayerAvatar
+                playerId={player.id}
+                avatarId={avatarId ?? getBotAvatarId(player.botPersonaId)}
+                size="sm"
+                isBute={player.isBute}
+                isActive={isHighlighted}
+              />
             </div>
 
-            {isTopSeat ? (
-              <div className="hidden md:flex compact-land:!flex items-center gap-1.5 text-[10px] sm:text-[11px] compact-land:text-[10px] text-[#c2cfc7] whitespace-nowrap leading-tight">
-                <strong
-                  className={`font-mono-num ${
-                    player.totalScore >= targetScore
-                      ? 'text-[#f0b4ae]'
-                      : player.totalScore < 0
-                        ? 'text-[#b7d9c5]'
-                        : 'text-[#e7cf9e]'
-                  }`}
-                >
-                  {player.totalScore}p
-                </strong>
-                {player.deadCards.length > 0 ? (
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center gap-1 min-w-0">
+                {isHighlighted ? (
                   <span
-                    className="inline-flex items-center gap-0.5 text-[#f0b4ae]"
-                    title="Kartu Mati"
-                  >
-                    <Skull className="w-2.5 h-2.5" aria-hidden="true" />
-                    <span className="font-mono-num">{player.deadCards.length}</span>
-                  </span>
+                    className="w-1.5 h-1.5 rounded-full bg-[#e0a42b] shrink-0"
+                    aria-hidden="true"
+                  />
                 ) : null}
-                {isHighlighted && thinkingLabel ? (
-                  <span className="hidden lg:inline text-[#d4a03f] truncate max-w-[96px]">
-                    · {thinkingLabel}
-                  </span>
-                ) : null}
+                <span className="font-display font-bold text-[11px] sm:text-[13px] compact-land:!text-[11px] text-[#f2ece0] truncate underline-offset-2 hover:underline">
+                  <span className="lg:hidden">{displayName}</span>
+                  <span className="hidden lg:inline">{player.name}</span>
+                </span>
               </div>
-            ) : null}
+
+              {isTopSeat ? (
+                <div className="hidden md:flex compact-land:!flex items-center gap-1.5 text-[10px] sm:text-[11px] compact-land:text-[10px] text-[#c2cfc7] whitespace-nowrap leading-tight">
+                  <strong
+                    className={`font-mono-num ${
+                      player.totalScore >= targetScore
+                        ? 'text-[#f0b4ae]'
+                        : player.totalScore < 0
+                          ? 'text-[#b7d9c5]'
+                          : 'text-[#e7cf9e]'
+                    }`}
+                  >
+                    {player.totalScore}p
+                  </strong>
+                  {player.deadCards.length > 0 ? (
+                    <span
+                      className="inline-flex items-center gap-0.5 text-[#f0b4ae]"
+                      title="Kartu Mati"
+                    >
+                      <Skull className="w-2.5 h-2.5" aria-hidden="true" />
+                      <span className="font-mono-num">{player.deadCards.length}</span>
+                    </span>
+                  ) : null}
+                  {isHighlighted && thinkingLabel ? (
+                    <span className="hidden lg:inline text-[#d4a03f] truncate max-w-[96px]">
+                      · {thinkingLabel}
+                    </span>
+                  ) : null}
+                </div>
+              ) : null}
+            </div>
+          </button>
+        ) : (
+          <div className="flex items-center gap-1.5 sm:gap-2 min-w-0 flex-1">
+            <div className="shrink-0 scale-90 md:scale-100 compact-land:scale-90 origin-left">
+              <PlayerAvatar
+                playerId={player.id}
+                avatarId={avatarId ?? getBotAvatarId(player.botPersonaId)}
+                size="sm"
+                isBute={player.isBute}
+                isActive={isHighlighted}
+              />
+            </div>
+
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center gap-1 min-w-0">
+                {isHighlighted ? (
+                  <span
+                    className="w-1.5 h-1.5 rounded-full bg-[#e0a42b] shrink-0"
+                    aria-hidden="true"
+                  />
+                ) : null}
+                <span className="font-display font-bold text-[11px] sm:text-[13px] compact-land:!text-[11px] text-[#f2ece0] truncate">
+                  <span className="lg:hidden">{displayName}</span>
+                  <span className="hidden lg:inline">{player.name}</span>
+                </span>
+              </div>
+
+              {isTopSeat ? (
+                <div className="hidden md:flex compact-land:!flex items-center gap-1.5 text-[10px] sm:text-[11px] compact-land:text-[10px] text-[#c2cfc7] whitespace-nowrap leading-tight">
+                  <strong
+                    className={`font-mono-num ${
+                      player.totalScore >= targetScore
+                        ? 'text-[#f0b4ae]'
+                        : player.totalScore < 0
+                          ? 'text-[#b7d9c5]'
+                          : 'text-[#e7cf9e]'
+                    }`}
+                  >
+                    {player.totalScore}p
+                  </strong>
+                  {player.deadCards.length > 0 ? (
+                    <span
+                      className="inline-flex items-center gap-0.5 text-[#f0b4ae]"
+                      title="Kartu Mati"
+                    >
+                      <Skull className="w-2.5 h-2.5" aria-hidden="true" />
+                      <span className="font-mono-num">{player.deadCards.length}</span>
+                    </span>
+                  ) : null}
+                  {isHighlighted && thinkingLabel ? (
+                    <span className="hidden lg:inline text-[#d4a03f] truncate max-w-[96px]">
+                      · {thinkingLabel}
+                    </span>
+                  ) : null}
+                </div>
+              ) : null}
+            </div>
           </div>
-        </div>
+        )}
 
         {/* Status + Compact Card Count Pill */}
         <div
@@ -242,6 +321,19 @@ export const PlayerSeat = memo(function PlayerSeat({
             >
               Reconn
             </span>
+          ) : null}
+
+          {onThrowTomato ? (
+            <button
+              type="button"
+              onClick={onThrowTomato}
+              data-testid={`throw-tomato-${player.id}`}
+              aria-label={`Lempar tomat ke ${player.name}`}
+              title={`Lempar tomat ke ${player.name}`}
+              className="inline-flex items-center justify-center rounded-md border border-[#8e413b]/80 bg-[#2d1210] hover:bg-[#491c18] px-1.5 py-0.5 text-[11px] leading-none cursor-pointer touch-manipulation transition-transform active:scale-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#e0a42b]"
+            >
+              🍅
+            </button>
           ) : null}
 
           {!player.isBute ? (

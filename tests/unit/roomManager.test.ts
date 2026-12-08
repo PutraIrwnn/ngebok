@@ -419,4 +419,88 @@ describe('RoomManager (Multiplayer Server)', () => {
 
     manager.disposeAll();
   });
+
+  it('exposes seat userId & public stats, broadcasts THROW_TOMATO, and extends AFK timer on PLAYER_ACTIVITY', async () => {
+    vi.useFakeTimers();
+    try {
+      const manager = new RoomManager({
+        openingDealGraceMs: 50,
+        disconnectBotGraceMs: 100,
+        backgroundBotGraceMs: 200,
+        openingAfkTimeoutMs: 1000,
+        turnAfkTimeoutMs: 1000,
+      });
+      const host = createMockConn('h1');
+      const guest = createMockConn('g1');
+
+      manager.syncAccount(host.conn, {
+        userId: 'NGB-AA101',
+        username: 'host_pro',
+        displayName: 'Host Pro',
+        avatarId: 'cap',
+        bio: 'Fokus Backend',
+        stats: { roundsPlayed: 15, pureWins: 7, rtCrowns: 2, buteCount: 1, bestRoundDelta: -50 },
+        friends: [],
+      });
+      manager.syncAccount(guest.conn, {
+        userId: 'NGB-BB202',
+        username: 'guest_pro',
+        displayName: 'Guest Pro',
+        avatarId: 'kopi',
+        bio: 'Suka Ngebok',
+        stats: { roundsPlayed: 8, pureWins: 4, rtCrowns: 0, buteCount: 2, bestRoundDelta: -25 },
+        friends: [],
+      });
+
+      const created = manager.createRoom(host.conn, {
+        playerName: 'Host Pro',
+        userId: 'NGB-AA101',
+        username: 'host_pro',
+        targetScore: 150,
+        botSpeedMs: 300,
+      });
+      manager.joinRoom(guest.conn, {
+        roomCode: created.roomCode,
+        playerName: 'Guest Pro',
+        userId: 'NGB-BB202',
+        username: 'guest_pro',
+      });
+
+      // Seats carry userId & username for inline Add Friend and Profile Inspection
+      const lobby = host.latestRoom()!;
+      expect(lobby.seats.find((s) => s.seatId === 'p2')?.userId).toBe('NGB-BB202');
+      expect(lobby.seats.find((s) => s.seatId === 'p2')?.username).toBe('guest_pro');
+
+      // lookupPlayer returns enriched bio & full stats even via direct lookup
+      manager.lookupPlayer(host.conn, 'NGB-BB202');
+      const lookupMsg = host.messages.find((m) => m.type === 'LOOKUP_RESULT');
+      expect(lookupMsg?.type).toBe('LOOKUP_RESULT');
+      if (lookupMsg?.type === 'LOOKUP_RESULT') {
+        expect(lookupMsg.player?.bio).toBe('Suka Ngebok');
+        expect(lookupMsg.player?.stats?.pureWins).toBe(4);
+      }
+
+      // Throw tomato broadcasts target to everyone in room
+      manager.handleThrowTomato('h1', 'p2');
+      const tomatoMsg = guest.messages.find((m) => m.type === 'TOMATO_THROWN');
+      expect(tomatoMsg).toMatchObject({
+        type: 'TOMATO_THROWN',
+        fromSeatId: 'p1',
+        targetSeatId: 'p2',
+        fromName: 'Host Pro',
+        targetName: 'Guest Pro',
+      });
+
+      // Active thinking heartbeat prevents AFK takeover while sorting/picking cards
+      manager.startMatch('h1');
+      await vi.advanceTimersByTimeAsync(700);
+      manager.handlePlayerActivity('h1');
+      await vi.advanceTimersByTimeAsync(600);
+      expect(host.latestRoom()!.seats.find((s) => s.seatId === 'p1')?.aiControlled).toBe(false);
+
+      manager.disposeAll();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

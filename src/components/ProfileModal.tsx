@@ -4,6 +4,7 @@ import {
   Cloud,
   Copy,
   Download,
+  Eye,
   KeyRound,
   Link2,
   LogIn,
@@ -38,6 +39,7 @@ import {
   type PlayerProfile,
   type ProfileRegistryState,
 } from '../profile/profileStore';
+import type { InspectablePlayerTarget } from './FriendProfileModal';
 import { PlayerAvatar } from './PlayerAvatar';
 
 interface ProfileModalProps {
@@ -100,6 +102,7 @@ interface ProfileModalProps {
   onRefreshFriendsStatus?: () => void;
   onInviteFriend?: (targetUserId: string) => void;
   onJoinFriendRoom?: (roomCode: string) => void;
+  onViewPlayerProfile?: (target: InspectablePlayerTarget) => void;
   onAdminListAccounts?: (
     adminKey: string,
     query?: string
@@ -141,6 +144,7 @@ export function ProfileModal({
   onRefreshFriendsStatus,
   onInviteFriend,
   onJoinFriendRoom,
+  onViewPlayerProfile,
   onAdminListAccounts,
   onAdminResetPin,
 }: ProfileModalProps) {
@@ -1293,11 +1297,25 @@ export function ProfileModal({
                         data-testid={`friend-request-incoming-${req.userId}`}
                         className="rounded-lg border border-[#785c3a] bg-[#140c08] p-2.5 flex flex-wrap items-center justify-between gap-2"
                       >
-                        <div className="flex items-center gap-2.5 min-w-0">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onViewPlayerProfile?.({
+                              userId: req.userId,
+                              displayName: req.displayName,
+                              username: req.username,
+                              avatarId: req.avatarId,
+                              winRate: req.winRate,
+                              roundsPlayed: req.roundsPlayed,
+                            })
+                          }
+                          className="flex items-center gap-2.5 min-w-0 text-left cursor-pointer hover:opacity-90"
+                          title={`Lihat profil ${req.displayName}`}
+                        >
                           <PlayerAvatar playerId="p1" avatarId={req.avatarId} size="sm" />
                           <div className="min-w-0">
                             <div className="flex items-center gap-1.5 flex-wrap">
-                              <span className="font-display font-bold text-sm text-[#fbf8f1] truncate">
+                              <span className="font-display font-bold text-sm text-[#fbf8f1] truncate underline-offset-2 hover:underline">
                                 {req.displayName}
                               </span>
                               {req.winRate !== undefined ? (
@@ -1311,7 +1329,7 @@ export function ProfileModal({
                               {req.username ? ` · @${req.username}` : ''}
                             </div>
                           </div>
-                        </div>
+                        </button>
 
                         <div className="flex items-center gap-1.5 shrink-0">
                           <button
@@ -1491,6 +1509,30 @@ export function ProfileModal({
                         </div>
 
                         <div className="flex items-center gap-1.5 shrink-0">
+                          {onViewPlayerProfile ? (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                onViewPlayerProfile({
+                                  userId: friend.userId,
+                                  displayName: shownName,
+                                  username: live?.username ?? friend.username,
+                                  avatarId: shownAvatar,
+                                  winRate: shownWr,
+                                  roundsPlayed: live?.roundsPlayed ?? friend.roundsPlayed,
+                                  online: isOnline,
+                                  roomCode: friendRoom,
+                                })
+                              }
+                              data-testid={`friend-view-profile-${friend.userId}`}
+                              aria-label={`Lihat profil ${shownName}`}
+                              className="min-h-[44px] sm:min-h-[38px] inline-flex items-center gap-1 rounded-lg border border-[#785c3a] bg-[#261912] px-2.5 py-1 text-xs font-bold text-[#e7cf9e] hover:bg-[#332219] cursor-pointer"
+                            >
+                              <Eye className="w-3.5 h-3.5" aria-hidden="true" />
+                              Profil
+                            </button>
+                          ) : null}
+
                           {friendRoom && onJoinFriendRoom ? (
                             <button
                               type="button"
