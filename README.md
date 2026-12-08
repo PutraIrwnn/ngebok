@@ -16,9 +16,9 @@
 
 ## Screenshots
 
-| Home Lobby | Multiplayer Desktop Table | Android Landscape Tabletop |
+| Home Lobby | Multiplayer Desktop Table | Android Portrait Tabletop |
 | :---: | :---: | :---: |
-| <img src="./docs/screenshots/home.png" alt="NGEBOK Home Lobby" width="280" /> | <img src="./docs/screenshots/table-multiplayer.png" alt="NGEBOK Multiplayer Tabletop" width="280" /> | <img src="./docs/screenshots/mobile-landscape.png" alt="NGEBOK Android Landscape Table" width="280" /> |
+| <img src="./docs/screenshots/home.png" alt="NGEBOK Home Lobby" width="280" /> | <img src="./docs/screenshots/table-multiplayer.png" alt="NGEBOK Multiplayer Tabletop" width="280" /> | <img src="./docs/screenshots/mobile-portrait.png" alt="NGEBOK Android Portrait Table" width="130" /> |
 
 ---
 
