@@ -1,9 +1,11 @@
 import { useState } from 'react';
 import {
+  ArrowLeftRight,
   Check,
   Copy,
   Crown,
   Eye,
+  Flame,
   LogIn,
   LogOut,
   Play,
@@ -13,10 +15,16 @@ import {
   Send,
   UserCheck,
   UserPlus,
+  Users,
   Wifi,
   WifiOff,
 } from 'lucide-react';
-import type { OnlineRoomSnapshot, PublicPlayerDirectoryEntry } from '../network/protocol';
+import { BOT_PERSONAS } from '../engine/botPersonalities';
+import type {
+  OnlineRoomSnapshot,
+  PublicPlayerDirectoryEntry,
+  RoomBotMode,
+} from '../network/protocol';
 import type { WsConnectionStatus } from '../network/multiplayerClient';
 import type { PlayerProfile } from '../profile/profileStore';
 import type { InspectablePlayerTarget } from './FriendProfileModal';
@@ -41,6 +49,8 @@ interface OnlineLobbySectionProps {
   onSendFriendRequest?: (targetIdentifier: string) => Promise<string>;
   onRespondFriendRequest?: (requesterUserId: string, accept: boolean) => Promise<string>;
   onViewPlayerProfile?: (target: InspectablePlayerTarget) => void;
+  onSetRoomBotMode?: (botMode: RoomBotMode) => void;
+  onSwapSpectatorSeat?: (spectatorId: string, targetSeatId?: 'p1' | 'p2' | 'p3' | 'p4') => void;
 }
 
 export function OnlineLobbySection({
@@ -62,6 +72,8 @@ export function OnlineLobbySection({
   onSendFriendRequest,
   onRespondFriendRequest,
   onViewPlayerProfile,
+  onSetRoomBotMode,
+  onSwapSpectatorSeat,
 }: OnlineLobbySectionProps) {
   const [joinCode, setJoinCode] = useState(initialJoinCode);
   const [showServerInput, setShowServerInput] = useState(false);
@@ -127,8 +139,10 @@ export function OnlineLobbySection({
   };
 
   if (onlineRoom && onlineRoom.status === 'LOBBY') {
-    const isHost = onlineRoom.hostSeatId === onlineRoom.yourSeatId;
+    const isHost = !onlineRoom.isSpectator && onlineRoom.hostSeatId === onlineRoom.yourSeatId;
     const humanCount = onlineRoom.seats.filter((s) => !s.isBot).length;
+    const spectators = onlineRoom.spectators ?? [];
+    const botMode: RoomBotMode = onlineRoom.botMode ?? 'STANDARD';
 
     return (
       <div data-testid="online-waiting-room" className="space-y-3 compact-land:space-y-2">
@@ -137,7 +151,7 @@ export function OnlineLobbySection({
           <div>
             <span className="text-[11px] text-[#b7d9c5] font-semibold flex items-center gap-1.5">
               <Radio className="w-3.5 h-3.5 text-[#c69032]" aria-hidden="true" />
-              Kode Room Mabar ({humanCount}/4 Pemain)
+              Kode Room Mabar ({humanCount}/4 Pemain{spectators.length > 0 ? ` + ${spectators.length} Penonton` : ''})
             </span>
             <div
               data-testid="online-room-code"
@@ -171,10 +185,69 @@ export function OnlineLobbySection({
           </button>
         </div>
 
+        {onlineRoom.isSpectator ? (
+          <div
+            data-testid="lobby-spectator-banner"
+            className="rounded-xl border border-[#c69032] bg-[#2a1d11] px-3 py-2 text-xs font-semibold text-[#f3dfb6] flex items-center gap-2"
+          >
+            <Users className="w-4 h-4 text-[#e0a42b] shrink-0" aria-hidden="true" />
+            <span>
+              Kursi meja sudah penuh (4/4). Kamu di <strong>Bangku Penonton</strong> — tetap bisa Voice Chat, Kirim Emote, Lempar Tomat, &amp; giliran masuk via <strong>Kalah Gantian</strong>!
+            </span>
+          </div>
+        ) : null}
+
+        {/* Bot Mode Selector (Bot Biasa vs Squad Tongkrongan Extreme) */}
+        <div className="rounded-xl border border-[#442d1f] bg-[#140c08] px-3 py-2 flex flex-wrap items-center justify-between gap-2">
+          <span className="text-[11px] font-bold text-[#e7cf9e] inline-flex items-center gap-1.5">
+            <Flame className="w-3.5 h-3.5 text-[#e0a42b]" aria-hidden="true" />
+            Pengisi Kursi Kosong:
+          </span>
+          {isHost && onSetRoomBotMode ? (
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => onSetRoomBotMode('STANDARD')}
+                data-testid="lobby-botmode-standard"
+                className={`min-h-[34px] rounded-lg border px-2.5 text-[11px] font-bold cursor-pointer transition-colors ${
+                  botMode === 'STANDARD'
+                    ? 'border-[#529274] bg-[#16362a] text-[#e8f5ee]'
+                    : 'border-[#3a261a] bg-[#1b110c] text-[#c7bfb0] hover:text-[#f2ece0]'
+                }`}
+              >
+                Bot Biasa
+              </button>
+              <button
+                type="button"
+                onClick={() => onSetRoomBotMode('TONGKRONGAN')}
+                data-testid="lobby-botmode-tongkrongan"
+                className={`min-h-[34px] rounded-lg border px-2.5 text-[11px] font-extrabold cursor-pointer transition-colors ${
+                  botMode === 'TONGKRONGAN'
+                    ? 'border-[#e05b4f] bg-[#4a1814] text-[#ffd7d2]'
+                    : 'border-[#3a261a] bg-[#1b110c] text-[#c7bfb0] hover:text-[#f2ece0]'
+                }`}
+              >
+                🔥 Squad Tongkrongan (Hazri/Yoga/Ikwan)
+              </button>
+            </div>
+          ) : (
+            <span
+              data-testid="lobby-botmode-badge"
+              className={`rounded-md border px-2 py-0.5 text-[10px] font-bold ${
+                botMode === 'TONGKRONGAN'
+                  ? 'border-[#e05b4f] bg-[#3b1512] text-[#ffd7d2]'
+                  : 'border-[#529274] bg-[#123024] text-[#c6dfd0]'
+              }`}
+            >
+              {botMode === 'TONGKRONGAN' ? '🔥 Squad Tongkrongan (Hazri dkk)' : 'Bot Biasa'}
+            </span>
+          )}
+        </div>
+
         {/* 4 Seats Status */}
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
           {onlineRoom.seats.map((seat) => {
-            const isYou = seat.seatId === onlineRoom.yourSeatId;
+            const isYou = !onlineRoom.isSpectator && seat.seatId === onlineRoom.yourSeatId;
             const seatUserId = seat.userId;
             const isFriend = Boolean(
               activeProfile &&
@@ -224,7 +297,11 @@ export function OnlineLobbySection({
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-1">
                       <span className="font-display font-bold text-xs text-[#f2ece0] truncate">
-                        {seat.isBot ? `Kursi ${seat.seatIndex + 1} (Bot AI)` : seat.name}
+                        {seat.isBot
+                          ? seat.botPersonaId && BOT_PERSONAS[seat.botPersonaId]
+                            ? `${BOT_PERSONAS[seat.botPersonaId].seatName} ${BOT_PERSONAS[seat.botPersonaId].badgeEmoji}`
+                            : `${seat.name} (Bot AI)`
+                          : seat.name}
                       </span>
                       {seat.isHost ? (
                         <Crown className="w-3 h-3 text-[#d4a03f] shrink-0" aria-hidden="true" />
@@ -232,7 +309,9 @@ export function OnlineLobbySection({
                     </div>
                     <span className="block text-[10px] text-[#c2cfc7] truncate">
                       {seat.isBot
-                        ? 'Diisi Bot saat mulai'
+                        ? seat.botPersonaId && BOT_PERSONAS[seat.botPersonaId]?.skillLabel
+                          ? `Skill: ${BOT_PERSONAS[seat.botPersonaId].skillLabel}`
+                          : 'Diisi Bot saat mulai'
                         : isYou
                           ? 'Kamu • Siap'
                           : seat.connected
@@ -310,6 +389,54 @@ export function OnlineLobbySection({
           <p className="rounded-lg border border-[#529274]/60 bg-[#102b20] px-3 py-1.5 text-[11px] font-semibold text-[#c6dfd0]">
             {seatFriendNotice}
           </p>
+        ) : null}
+
+        {spectators.length > 0 ? (
+          <div
+            data-testid="lobby-spectators-list"
+            className="rounded-xl border border-[#785c3a] bg-[#160f0a] px-3 py-2 space-y-1.5"
+          >
+            <div className="flex items-center justify-between text-[11px] font-bold text-[#e7cf9e]">
+              <span className="inline-flex items-center gap-1.5">
+                <Users className="w-3.5 h-3.5 text-[#d4a03f]" aria-hidden="true" />
+                Bangku Penonton ({spectators.length}) • Siap Kalah Gantian
+              </span>
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              {spectators.map((sp) => {
+                const isMeSpec = onlineRoom.yourSpectatorId === sp.spectatorId;
+                return (
+                  <div
+                    key={sp.spectatorId}
+                    data-testid={`lobby-spectator-${sp.spectatorId}`}
+                    className={`inline-flex items-center gap-1.5 rounded-lg border px-2 py-1 text-xs ${
+                      isMeSpec
+                        ? 'border-[#c69032] bg-[#2a1d11] text-[#f9e5ba]'
+                        : 'border-[#3a261a] bg-[#120b07] text-[#ede5d4]'
+                    }`}
+                  >
+                    <PlayerAvatar playerId={sp.spectatorId} avatarId={sp.avatarId} size="sm" />
+                    <span className="font-semibold">
+                      {sp.name}
+                      {isMeSpec ? ' (Kamu)' : ''}
+                    </span>
+                    {isHost && onSwapSpectatorSeat ? (
+                      <button
+                        type="button"
+                        onClick={() => onSwapSpectatorSeat(sp.spectatorId)}
+                        title={`Tukar ${sp.name} ke kursi pemain`}
+                        data-testid={`lobby-swap-spec-${sp.spectatorId}`}
+                        className="ml-1 inline-flex items-center gap-0.5 rounded bg-[#c69032] px-1.5 py-0.5 text-[10px] font-extrabold text-[#1a110b] hover:bg-[#e0a42b] cursor-pointer"
+                      >
+                        <ArrowLeftRight className="w-2.5 h-2.5" aria-hidden="true" />
+                        Tukar Kursi
+                      </button>
+                    ) : null}
+                  </div>
+                );
+              })}
+            </div>
+          </div>
         ) : null}
 
         {/* Inline Invite Confirmed Friends Panel */}
@@ -426,7 +553,7 @@ export function OnlineLobbySection({
                         <span className="rounded bg-[#123d2d] border border-[#529274] px-2 py-0.5 text-[10px] font-bold text-[#c6dfd0] shrink-0">
                           Di Room
                         </span>
-                      ) : isOnline && onInviteFriend && humanCount < 4 ? (
+                      ) : isOnline && onInviteFriend && humanCount + spectators.length < 8 ? (
                         <button
                           type="button"
                           onClick={() => triggerInviteFriend(friend.userId)}
@@ -445,13 +572,13 @@ export function OnlineLobbySection({
                           ) : (
                             <>
                               <Send className="w-3 h-3" aria-hidden="true" />
-                              Undang
+                              {humanCount >= 4 ? 'Undang Nonton' : 'Undang'}
                             </>
                           )}
                         </button>
                       ) : (
                         <span className="text-[10px] font-semibold text-[#9e9484] px-1.5 shrink-0">
-                          {humanCount >= 4 ? 'Penuh' : 'Offline'}
+                          {humanCount + spectators.length >= 8 ? 'Penuh' : 'Offline'}
                         </span>
                       )}
                     </div>
@@ -559,7 +686,7 @@ export function OnlineLobbySection({
           ) : (
             <WifiOff className="w-3.5 h-3.5 text-[#8b8273]" aria-hidden="true" />
           )}
-          2–4 pemain asli (kursi kosong otomatis diisi Bot AI)
+          2–4 pemain + hingga 4 penonton (Kalah Gantian) • Kursi kosong otomatis diisi Bot AI
         </span>
         <button
           type="button"

@@ -1,10 +1,11 @@
 import type {
   MicMode,
   OnlineSeatSummary,
+  OnlineSpectatorSummary,
   RtcSignalPayload,
 } from './protocol';
 
-type SeatId = 'p1' | 'p2' | 'p3' | 'p4';
+type SeatId = string;
 
 interface PeerEntry {
   pc: RTCPeerConnection;
@@ -118,8 +119,12 @@ export class VoiceChatManager {
     return this.pttPressed;
   }
 
-  syncPeers(mySeatId: SeatId, seats: readonly OnlineSeatSummary[]): void {
-    this.mySeatId = mySeatId;
+  syncPeers(
+    myPeerId: SeatId,
+    seats: readonly OnlineSeatSummary[],
+    spectators: readonly OnlineSpectatorSummary[] = []
+  ): void {
+    this.mySeatId = myPeerId;
 
     if (typeof RTCPeerConnection === 'undefined') {
       return;
@@ -127,8 +132,13 @@ export class VoiceChatManager {
 
     const activePeerIds = new Set<SeatId>();
     for (const seat of seats) {
-      if (seat.seatId !== mySeatId && !seat.isBot && seat.connected) {
+      if (seat.seatId !== myPeerId && !seat.isBot && seat.connected) {
         activePeerIds.add(seat.seatId);
+      }
+    }
+    for (const spec of spectators) {
+      if (spec.spectatorId !== myPeerId && spec.connected) {
+        activePeerIds.add(spec.spectatorId);
       }
     }
 
@@ -144,7 +154,7 @@ export class VoiceChatManager {
         this.closePeer(peerId);
       }
       if (!this.peers.has(peerId)) {
-        this.createPeer(peerId, mySeatId < peerId);
+        this.createPeer(peerId, myPeerId < peerId);
       }
     }
   }

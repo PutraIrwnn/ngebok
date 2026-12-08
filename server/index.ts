@@ -87,6 +87,7 @@ export function startNgebokServer(port = PORT, host = HOST) {
               targetScore: parsed.targetScore,
               wildcardPointValue: parsed.wildcardPointValue,
               botSpeedMs: parsed.botSpeedMs,
+              botMode: parsed.botMode,
             });
             break;
           case 'JOIN_ROOM':
@@ -102,8 +103,18 @@ export function startNgebokServer(port = PORT, host = HOST) {
             manager.reconnectRoom(conn, {
               roomCode: parsed.roomCode,
               seatId: parsed.seatId,
+              spectatorId: parsed.spectatorId,
               sessionToken: parsed.sessionToken,
             });
+            break;
+          case 'SET_ROOM_BOT_MODE':
+            manager.setRoomBotMode(connId, parsed.botMode);
+            break;
+          case 'SWAP_SPECTATOR_SEAT':
+            manager.swapSpectatorSeat(connId, parsed.spectatorId, parsed.targetSeatId);
+            break;
+          case 'ROTATE_LOSER_MATCH':
+            manager.rotateLoserAndStartMatch(connId);
             break;
           case 'LEAVE_ROOM':
             manager.leaveRoom(connId);
@@ -134,6 +145,9 @@ export function startNgebokServer(port = PORT, host = HOST) {
             break;
           case 'SEND_EMOTE':
             manager.handleSendEmote(connId, parsed.emoteId);
+            break;
+          case 'SEND_CHAT':
+            manager.handleSendChat(connId, parsed.text);
             break;
           case 'THROW_TOMATO':
             manager.handleThrowTomato(connId, parsed.targetSeatId);

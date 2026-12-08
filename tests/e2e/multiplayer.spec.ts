@@ -81,7 +81,11 @@ test.describe('NGEBOK Online Multiplayer E2E', () => {
     await expect(guestPage.getByTestId('online-waiting-room')).toBeVisible();
     await expect(hostPage.getByTestId('lobby-seat-p2')).toContainText('GuestDewi');
 
-    // Host starts match (2 humans + 2 server bots)
+    // Host toggles Squad Tongkrongan (Extreme bots: Hazri/Yoga/Ikwan/Rizky) for remaining seats
+    await hostPage.getByTestId('lobby-botmode-tongkrongan').click();
+    await expect(guestPage.getByTestId('lobby-botmode-badge')).toContainText('Squad Tongkrongan');
+
+    // Host starts match (2 humans + 2 Tongkrongan bots)
     await hostPage.getByTestId('online-start-match-btn').click();
 
     await expect(hostPage.getByTestId('online-room-badge')).toContainText(roomCode);
@@ -126,6 +130,13 @@ test.describe('NGEBOK Online Multiplayer E2E', () => {
 
     await expect(hostPage.getByTestId('seat-emote-p1')).toContainText('Wkwk!');
     await expect(guestPage.getByTestId('seat-emote-p1')).toContainText('Wkwk!');
+
+    // Guest types free text chat -> bubble appears above Guest seat on BOTH Host & Guest
+    await guestPage.getByTestId('quick-chat-toggle-btn').click();
+    await guestPage.getByTestId('quick-chat-input').fill('Gas terus bang!');
+    await guestPage.getByTestId('quick-chat-send-btn').click();
+    await expect(hostPage.getByTestId('seat-emote-p2')).toContainText('Gas terus bang!');
+    await expect(guestPage.getByTestId('seat-emote-p2')).toContainText('Gas terus bang!');
 
     await guestPage.screenshot({ path: 'test-results/ngebok-multiplayer.png', fullPage: true });
 

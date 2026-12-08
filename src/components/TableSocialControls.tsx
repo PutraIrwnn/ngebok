@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Mic, MicOff, Radio, Smile, Volume2, VolumeX } from 'lucide-react';
+import { MessageCircle, Mic, MicOff, Radio, Send, Smile, Volume2, VolumeX } from 'lucide-react';
 import { TABLE_EMOTES, type EmoteId, type TableEmote } from '../network/emotes';
 import type { MicMode } from '../network/protocol';
 
@@ -212,6 +212,118 @@ export function EmotePickerButton({ onSendEmote }: EmotePickerButtonProps) {
               </button>
             ))}
           </div>
+        </>
+      ) : null}
+    </div>
+  );
+}
+
+export function QuickChatButton({
+  onSendChat,
+}: {
+  onSendChat: (text: string) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [draft, setDraft] = useState('');
+  const [coords, setCoords] = useState<{ left: number; bottom: number }>({
+    left: 8,
+    bottom: 64,
+  });
+  const btnRef = useRef<HTMLButtonElement | null>(null);
+  const inputRef = useRef<HTMLInputElement | null>(null);
+
+  const updatePos = useCallback(() => {
+    const btn = btnRef.current;
+    if (!btn || typeof window === 'undefined') return;
+    const rect = btn.getBoundingClientRect();
+    const width = Math.min(288, window.innerWidth - 16);
+    const clampedLeft = Math.max(8, Math.min(window.innerWidth - width - 8, rect.left));
+    const bottomOffset = Math.max(8, window.innerHeight - rect.top + 8);
+    setCoords({ left: clampedLeft, bottom: bottomOffset });
+  }, []);
+
+  useEffect(() => {
+    if (!open) return;
+    updatePos();
+    const t = window.setTimeout(() => inputRef.current?.focus(), 20);
+    window.addEventListener('resize', updatePos);
+    return () => {
+      window.clearTimeout(t);
+      window.removeEventListener('resize', updatePos);
+    };
+  }, [open, updatePos]);
+
+  const submitChat = () => {
+    const clean = draft.replace(/\s+/g, ' ').trim().slice(0, 80);
+    if (!clean) return;
+    onSendChat(clean);
+    setDraft('');
+    setOpen(false);
+  };
+
+  return (
+    <div className="relative shrink-0">
+      <button
+        ref={btnRef}
+        type="button"
+        onClick={() => {
+          if (!open) updatePos();
+          setOpen((v) => !v);
+        }}
+        data-testid="quick-chat-toggle-btn"
+        aria-expanded={open}
+        aria-label="Ketik chat bubble ke meja"
+        title="Ketik Chat Bebas"
+        className={`inline-flex items-center gap-1 rounded-lg border px-2.5 min-h-[44px] md:min-h-[34px] md:py-1.5 compact-land:!min-h-[30px] compact-land:!h-[30px] compact-land:!px-2 compact-land:!py-0 text-xs font-semibold cursor-pointer touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#c69032] ${
+          open
+            ? 'border-[#529274] bg-[#16362a] text-[#f2ece0]'
+            : 'border-[#785c3a] bg-[#261912] text-[#ede5d4] hover:bg-[#332219]'
+        }`}
+      >
+        <MessageCircle className="w-3.5 h-3.5 text-[#b7d9c5]" aria-hidden="true" />
+        <span className="hidden sm:inline compact-land:hidden">Chat</span>
+      </button>
+
+      {open ? (
+        <>
+          <div
+            aria-hidden="true"
+            onClick={() => setOpen(false)}
+            className="fixed inset-0 z-40"
+          />
+          <form
+            data-testid="quick-chat-popover"
+            onSubmit={(e) => {
+              e.preventDefault();
+              submitChat();
+            }}
+            style={{
+              left: `${coords.left}px`,
+              bottom: `${coords.bottom}px`,
+            }}
+            className="fixed z-50 w-72 max-w-[calc(100vw-16px)] rounded-xl border border-[#785c3a] bg-[#1a110c] p-2 shadow-2xl flex items-center gap-1.5"
+          >
+            <input
+              ref={inputRef}
+              type="text"
+              maxLength={80}
+              value={draft}
+              onChange={(e) => setDraft(e.target.value)}
+              placeholder="Ketik chat ke meja..."
+              data-testid="quick-chat-input"
+              aria-label="Pesan chat ke meja"
+              className="flex-1 min-w-0 min-h-[40px] rounded-lg border border-[#4a3021] bg-[#120b07] px-2.5 text-xs text-[#f2ece0] placeholder:text-[#8b8273] focus:border-[#c69032] focus:outline-none"
+            />
+            <button
+              type="submit"
+              disabled={!draft.trim()}
+              data-testid="quick-chat-send-btn"
+              aria-label="Kirim chat"
+              className="min-h-[40px] min-w-[40px] inline-flex items-center justify-center rounded-lg bg-[#c69032] px-2.5 text-xs font-extrabold text-[#1a110b] hover:bg-[#e0a42b] disabled:opacity-45 cursor-pointer shrink-0"
+            >
+              <Send className="w-3.5 h-3.5" aria-hidden="true" />
+            </button>
+          </form>
         </>
       ) : null}
     </div>

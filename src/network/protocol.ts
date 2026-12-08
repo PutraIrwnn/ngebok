@@ -1,4 +1,4 @@
-import type { GameState, TurnAction } from '../engine/types';
+import type { BotPersonaId, GameState, TurnAction } from '../engine/types';
 import type {
   LeaderboardPeriod,
   LeaderboardResponsePayload,
@@ -14,6 +14,7 @@ import type { EmoteId } from './emotes';
 
 export type RoomSeatStatus = 'HUMAN_ONLINE' | 'HUMAN_OFFLINE' | 'EMPTY_BOT';
 export type MicMode = 'OFF' | 'OPEN_MIC' | 'PTT';
+export type RoomBotMode = 'STANDARD' | 'TONGKRONGAN';
 
 export interface OnlineSeatSummary {
   seatId: 'p1' | 'p2' | 'p3' | 'p4';
@@ -22,6 +23,7 @@ export interface OnlineSeatSummary {
   avatarId?: AvatarId;
   userId?: string;
   username?: string;
+  botPersonaId?: BotPersonaId;
   isHost: boolean;
   isBot: boolean;
   connected: boolean;
@@ -30,6 +32,39 @@ export interface OnlineSeatSummary {
   aiTakeoverReason?: 'OFFLINE' | 'AFK' | null;
   voiceMode?: MicMode;
   isSpeaking?: boolean;
+}
+
+export interface OnlineSpectatorSummary {
+  spectatorId: string;
+  name: string;
+  avatarId?: AvatarId;
+  userId?: string;
+  username?: string;
+  connected: boolean;
+  voiceMode?: MicMode;
+  isSpeaking?: boolean;
+}
+
+export interface NightParticipantStats {
+  key: string;
+  name: string;
+  avatarId?: AvatarId;
+  roundsPlayed: number;
+  wins: number;
+  buteCount: number;
+  tomatoesReceived: number;
+  layoffsCount: number;
+  rtCount: number;
+  bottomCount: number;
+  totalNetDelta: number;
+}
+
+export interface NightRecapSummary {
+  roomCode: string;
+  roundsCompleted: number;
+  participants: NightParticipantStats[];
+  rotationCount: number;
+  lastRotationNote?: string | null;
 }
 
 export type RtcSignalPayload =
@@ -42,10 +77,17 @@ export interface OnlineRoomSnapshot {
   targetScore: 100 | 150 | 200;
   wildcardPointValue: number;
   botSpeedMs: number;
+  botMode?: RoomBotMode;
   status: 'LOBBY' | 'IN_GAME';
   hostSeatId: string;
   yourSeatId: 'p1' | 'p2' | 'p3' | 'p4';
+  yourSpectatorId?: string | null;
+  isSpectator?: boolean;
   seats: OnlineSeatSummary[];
+  spectators?: OnlineSpectatorSummary[];
+  turnStartedAt?: number;
+  turnTimeoutMs?: number;
+  nightRecap?: NightRecapSummary;
   /** Present only when status === 'IN_GAME'; opponent hands are masked server-side */
   gameState: GameState | null;
 }
@@ -53,6 +95,8 @@ export interface OnlineRoomSnapshot {
 export interface OnlineSessionCredentials {
   roomCode: string;
   seatId: 'p1' | 'p2' | 'p3' | 'p4';
+  spectatorId?: string;
+  isSpectator?: boolean;
   sessionToken: string;
   wsUrl?: string;
   inGame?: boolean;
@@ -112,6 +156,7 @@ export type ClientWsMessage =
       targetScore: 100 | 150 | 200;
       wildcardPointValue?: number;
       botSpeedMs: number;
+      botMode?: RoomBotMode;
     }
   | {
       type: 'JOIN_ROOM';
@@ -125,7 +170,24 @@ export type ClientWsMessage =
       type: 'RECONNECT_ROOM';
       roomCode: string;
       seatId: 'p1' | 'p2' | 'p3' | 'p4';
+      spectatorId?: string;
       sessionToken: string;
+    }
+  | {
+      type: 'SET_ROOM_BOT_MODE';
+      botMode: RoomBotMode;
+    }
+  | {
+      type: 'SWAP_SPECTATOR_SEAT';
+      spectatorId: string;
+      targetSeatId?: 'p1' | 'p2' | 'p3' | 'p4';
+    }
+  | {
+      type: 'ROTATE_LOSER_MATCH';
+    }
+  | {
+      type: 'SEND_CHAT';
+      text: string;
     }
   | {
       type: 'LEAVE_ROOM';
@@ -173,7 +235,7 @@ export type ClientWsMessage =
     }
   | {
       type: 'RTC_SIGNAL';
-      toSeatId: 'p1' | 'p2' | 'p3' | 'p4';
+      toSeatId: string;
       signal: RtcSignalPayload;
     }
   | {
@@ -301,14 +363,23 @@ export type ServerWsMessage =
     }
   | {
       type: 'EMOTE_BROADCAST';
-      seatId: 'p1' | 'p2' | 'p3' | 'p4';
+      seatId: string;
       playerName: string;
+      isSpectator?: boolean;
       emoteId: EmoteId;
       timestamp: number;
     }
   | {
+      type: 'CHAT_BROADCAST';
+      senderId: string;
+      senderName: string;
+      isSpectator?: boolean;
+      text: string;
+      timestamp: number;
+    }
+  | {
       type: 'TOMATO_THROWN';
-      fromSeatId: 'p1' | 'p2' | 'p3' | 'p4';
+      fromSeatId: string;
       targetSeatId: 'p1' | 'p2' | 'p3' | 'p4';
       fromName: string;
       targetName: string;
@@ -316,7 +387,7 @@ export type ServerWsMessage =
     }
   | {
       type: 'RTC_SIGNAL';
-      fromSeatId: 'p1' | 'p2' | 'p3' | 'p4';
+      fromSeatId: string;
       signal: RtcSignalPayload;
     }
   | {

@@ -21,7 +21,12 @@ import type { EmoteId, TableEmote } from '../network/emotes';
 import type { AvatarId } from '../profile/profileStore';
 import { PlayerAvatar } from './PlayerAvatar';
 import { PlayingCard } from './PlayingCard';
-import { EmoteBubble, EmotePickerButton, TomatoSplatOverlay } from './TableSocialControls';
+import {
+  EmoteBubble,
+  EmotePickerButton,
+  QuickChatButton,
+  TomatoSplatOverlay,
+} from './TableSocialControls';
 
 export interface PendingPlacementChoice {
   kind: 'OPEN_RUN' | 'NEW_RUN' | 'LAY_OFF_RUN';
@@ -57,10 +62,14 @@ interface HandDockProps {
   onDiscardDead: () => void;
   activeEmote?: { emote: TableEmote; key: number } | null;
   onSendEmote?: (emoteId: EmoteId) => void;
+  onSendChat?: (text: string) => void;
   tomatoAiming?: boolean;
   onToggleTomatoAim?: () => void;
+  onThrowTomatoSelfSeat?: () => void;
   tomatoImpact?: boolean;
   tomatoStainKey?: number | null;
+  isSpectator?: boolean;
+  spectatorName?: string;
 }
 
 export function HandDock({
@@ -91,10 +100,14 @@ export function HandDock({
   onDiscardDead,
   activeEmote = null,
   onSendEmote,
+  onSendChat,
   tomatoAiming = false,
   onToggleTomatoAim,
+  onThrowTomatoSelfSeat,
   tomatoImpact = false,
   tomatoStainKey = null,
+  isSpectator = false,
+  spectatorName,
 }: HandDockProps) {
   const selectedCount = selectedIds.size;
   const swipeRef = useRef<{
@@ -211,11 +224,29 @@ export function HandDock({
           {/* Left: Player Avatar, Score & Utility Controls */}
           <div
             className={`relative flex items-center gap-1.5 sm:gap-2.5 min-w-0 rounded-xl px-1 py-0.5 transition-colors ${
-              tomatoImpact ? 'anim-tomato-impact bg-[#3c1512]/70 ring-1 ring-[#e05b4f]/80' : ''
+              tomatoImpact
+                ? 'anim-tomato-impact bg-[#3c1512]/70 ring-1 ring-[#e05b4f]/80'
+                : isSpectator && tomatoAiming
+                  ? 'bg-[#2a1412]/90 ring-2 ring-[#ff6b5b]/80'
+                  : ''
             }`}
           >
             {tomatoStainKey !== null ? (
               <TomatoSplatOverlay key={tomatoStainKey} testId={`tomato-splat-${player.id}`} />
+            ) : null}
+
+            {isSpectator && tomatoAiming && onThrowTomatoSelfSeat ? (
+              <button
+                type="button"
+                onClick={onThrowTomatoSelfSeat}
+                data-testid={`throw-tomato-${player.id}`}
+                aria-label={`Lempar tomat ke ${player.name}`}
+                className="absolute inset-0 z-30 rounded-xl bg-[#4a1510]/35 hover:bg-[#611c16]/50 cursor-crosshair flex items-center justify-end pr-1"
+              >
+                <span className="rounded-full bg-[#d93226] border border-[#ffb4ab] px-1.5 py-0.5 text-[9px] font-extrabold text-white shadow">
+                  🎯 🍅
+                </span>
+              </button>
             ) : null}
 
             {activeEmote ? (
@@ -300,6 +331,7 @@ export function HandDock({
           {/* Right: Contextual Thumb Action Buttons */}
           <div className="flex items-center justify-end gap-1.5 sm:gap-2 compact-land:!gap-1 overflow-x-auto no-scrollbar shrink-0 max-w-full">
             {onSendEmote ? <EmotePickerButton onSendEmote={onSendEmote} /> : null}
+            {onSendChat ? <QuickChatButton onSendChat={onSendChat} /> : null}
             {onToggleTomatoAim ? (
               <button
                 type="button"
@@ -327,26 +359,28 @@ export function HandDock({
               </button>
             ) : null}
 
-            <button
-              type="button"
-              onClick={onToggleSort}
-              data-testid="sort-hand-btn"
-              className="inline-flex items-center gap-1 rounded-lg border border-[#785c3a] bg-[#261912] px-2.5 sm:px-3 min-h-[44px] md:min-h-[36px] compact-land:!min-h-[30px] compact-land:!h-[30px] compact-land:!px-2 text-xs compact-land:text-[11px] font-semibold text-[#ede5d4] hover:bg-[#332219] cursor-pointer whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#e0a42b]"
-            >
-              <ArrowUpDown className="w-3.5 h-3.5 text-[#e0a42b]" aria-hidden="true" />
-              <span className="hidden md:inline compact-land:!hidden">
-                {sortMode === 'DEALT'
-                  ? 'Urut: Acak (Asli)'
-                  : sortMode === 'SUIT'
-                    ? 'Urut: Kembang'
-                    : 'Urut: Angka'}
-              </span>
-              <span className="md:hidden compact-land:!inline">
-                {sortMode === 'DEALT' ? 'Acak' : sortMode === 'SUIT' ? 'Kembang' : 'Angka'}
-              </span>
-            </button>
+            {!isSpectator ? (
+              <button
+                type="button"
+                onClick={onToggleSort}
+                data-testid="sort-hand-btn"
+                className="inline-flex items-center gap-1 rounded-lg border border-[#785c3a] bg-[#261912] px-2.5 sm:px-3 min-h-[44px] md:min-h-[36px] compact-land:!min-h-[30px] compact-land:!h-[30px] compact-land:!px-2 text-xs compact-land:text-[11px] font-semibold text-[#ede5d4] hover:bg-[#332219] cursor-pointer whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#e0a42b]"
+              >
+                <ArrowUpDown className="w-3.5 h-3.5 text-[#e0a42b]" aria-hidden="true" />
+                <span className="hidden md:inline compact-land:!hidden">
+                  {sortMode === 'DEALT'
+                    ? 'Urut: Acak (Asli)'
+                    : sortMode === 'SUIT'
+                      ? 'Urut: Kembang'
+                      : 'Urut: Angka'}
+                </span>
+                <span className="md:hidden compact-land:!inline">
+                  {sortMode === 'DEALT' ? 'Acak' : sortMode === 'SUIT' ? 'Kembang' : 'Angka'}
+                </span>
+              </button>
+            ) : null}
 
-            {selectedCount > 0 && !pendingPlacement ? (
+            {!isSpectator && selectedCount > 0 && !pendingPlacement ? (
               <button
                 type="button"
                 onClick={onClearSelection}
@@ -383,7 +417,7 @@ export function HandDock({
             ) : null}
 
             {/* PHASE: OPENING ACTIONS */}
-            {!isDealing && !pendingPlacement && phase === 'OPENING' && isMyTurn && !player.isBute ? (
+            {!isSpectator && !isDealing && !pendingPlacement && phase === 'OPENING' && isMyTurn && !player.isBute ? (
               <>
                 <button
                   type="button"
@@ -413,7 +447,7 @@ export function HandDock({
             ) : null}
 
             {/* PHASE: PLAYING ACTIONS */}
-            {!isDealing && !pendingPlacement && phase === 'PLAYING' && isMyTurn && !player.isBute ? (
+            {!isSpectator && !isDealing && !pendingPlacement && phase === 'PLAYING' && isMyTurn && !player.isBute ? (
               <>
                 <button
                   type="button"
@@ -464,9 +498,21 @@ export function HandDock({
           </div>
         </div>
 
-        {/* 21-Card Hand Rail: 2-row compact fan on Portrait Android, 1-row fan on Desktop & Landscape, with thumb slide-to-select */}
-        <div
-          data-testid="human-hand"
+        {/* 21-Card Hand Rail (or Spectator Pinggir Meja Banner when isSpectator) */}
+        {isSpectator ? (
+          <div
+            data-testid="spectator-dock-bar"
+            className="flex items-center justify-center py-3.5 sm:py-5 px-3 text-center rounded-xl border border-[#785c3a]/70 bg-[#140c08]/90 my-1"
+          >
+            <p className="text-xs sm:text-sm text-[#f3dfb6] font-medium max-w-xl">
+              👀 <strong className="text-[#e0a42b]">Mode Penonton ({spectatorName || 'Tamu'})</strong>{' '}
+              — Kartu pemain disembunyikan agar adil. Kamu tetap bisa{' '}
+              <strong>Voice Chat, Kirim Emote, Ketik Chat &amp; Lempar Tomat 🍅</strong>! Setelah match selesai, kamu turun lewat <strong>Kalah Gantian</strong>.
+            </p>
+          </div>
+        ) : (
+          <div
+            data-testid="human-hand"
           onPointerMove={handleRailPointerMove}
           onPointerUp={finishSwipe}
           onPointerCancel={finishSwipe}
@@ -517,7 +563,8 @@ export function HandDock({
               })}
             </div>
           )}
-        </div>
+          </div>
+        )}
       </div>
     </section>
   );

@@ -8,16 +8,25 @@ import {
   startNextRound,
   submitOpeningRun,
 } from '../src/engine/gameEngine';
-import type { Card, GameState, TurnAction } from '../src/engine/types';
+import {
+  BOT_PERSONAS,
+  EXTREME_BOT_POOL,
+  STANDARD_BOT_IDS,
+  getBotAvatarId,
+} from '../src/engine/botPersonalities';
+import type { BotPersonaId, Card, GameState, TurnAction } from '../src/engine/types';
 import { getTableEmote, type EmoteId } from '../src/network/emotes';
 import { getProfileWinRate, isValidAvatarId, normalizeUserId, type AvatarId } from '../src/profile/profileStore';
 import { AccountStore } from './accountStore';
 import type { LeaderboardPeriod } from '../src/profile/leaderboard';
 import type {
   MicMode,
+  NightParticipantStats,
   OnlineRoomSnapshot,
   OnlineSeatSummary,
+  OnlineSpectatorSummary,
   PublicPlayerDirectoryEntry,
+  RoomBotMode,
   RtcSignalPayload,
   ServerWsMessage,
 } from '../src/network/protocol';
@@ -25,6 +34,7 @@ import type {
 export const DEFAULT_ROOM_IDLE_TTL_MS = 15 * 60 * 1000; // 15 minutes
 export const DEFAULT_EMPTY_GRACE_MS = 10 * 60 * 1000; // 10 minutes grace for signal drops / app closes
 export const DEFAULT_MAX_ROOMS = 200;
+export const DEFAULT_MAX_SPECTATORS = 4;
 export const DEFAULT_DISCONNECT_BOT_GRACE_MS = 6 * 1000; // 6s before AI steps in for offline seat
 export const DEFAULT_BACKGROUND_BOT_GRACE_MS = 12 * 1000; // 12s when user switches app before AI takes over
 export const DEFAULT_TURN_AFK_TIMEOUT_MS = 90 * 1000; // 90s idle timeout while active in foreground
@@ -46,6 +56,7 @@ interface InternalSeat {
   name: string;
   avatarId?: AvatarId;
   userId?: string;
+  botPersonaId?: BotPersonaId;
   isBot: boolean;
   aiControlled: boolean;
   aiTakeoverReason: 'OFFLINE' | 'AFK' | null;
@@ -58,20 +69,41 @@ interface InternalSeat {
   lastActivityAt?: number;
 }
 
+interface InternalSpectator {
+  spectatorId: string;
+  name: string;
+  avatarId?: AvatarId;
+  userId?: string;
+  username?: string;
+  sessionToken: string;
+  connId: string | null;
+  voiceMode: MicMode;
+  isSpeaking: boolean;
+  lastEmoteAt: number;
+}
+
 interface InternalRoom {
   roomCode: string;
   targetScore: 100 | 150 | 200;
   wildcardPointValue: number;
   botSpeedMs: number;
+  botMode: RoomBotMode;
   status: 'LOBBY' | 'IN_GAME';
   hostSeatId: 'p1' | 'p2' | 'p3' | 'p4';
   seats: InternalSeat[];
+  spectators: InternalSpectator[];
+  nextSpectatorNum: number;
   gameState: GameState | null;
+  turnStartedAt: number;
   createdAt: number;
   lastActivityAt: number;
   allDisconnectedAt: number | null;
   timers: ReturnType<typeof setTimeout>[];
   seatTakeoverTimers: Map<string, ReturnType<typeof setTimeout>>;
+  nightStats: Map<string, NightParticipantStats>;
+  nightRoundsCompleted: number;
+  rotationCount: number;
+  lastRotationNote: string | null;
 }
 
 export interface RoomManagerOptions {
@@ -141,7 +173,12 @@ export class RoomManager {
   private readonly rooms = new Map<string, InternalRoom>();
   private readonly connToRoom = new Map<
     string,
-    { roomCode: string; seatId: 'p1' | 'p2' | 'p3' | 'p4'; conn: ClientConnection }
+    {
+      roomCode: string;
+      seatId: 'p1' | 'p2' | 'p3' | 'p4' | null;
+      spectatorId: string | null;
+      conn: ClientConnection;
+    }
   >();
   private readonly directoryByUserId = new Map<
     string,
@@ -215,6 +252,7 @@ export class RoomManager {
       targetScore: 100 | 150 | 200;
       wildcardPointValue?: number;
       botSpeedMs: number;
+      botMode?: RoomBotMode;
     }
   ): { roomCode: string; seatId: 'p1' | 'p2' | 'p3' | 'p4'; sessionToken: string } {
     this.detachConnection(conn.id, false);
@@ -233,6 +271,7 @@ export class RoomManager {
         : 150;
     const wildcardPointValue = normalizeWildcardPoints(params.wildcardPointValue);
     const botSpeedMs = Math.max(300, Math.min(2000, Math.round(params.botSpeedMs || 900)));
+    const botMode: RoomBotMode = params.botMode === 'TONGKRONGAN' ? 'TONGKRONGAN' : 'STANDARD';
 
     const nowMs = this.now();
     const hostAvatar = isValidAvatarId(params.avatarId) ? params.avatarId : undefined;
@@ -285,24 +324,33 @@ export class RoomManager {
       targetScore,
       wildcardPointValue,
       botSpeedMs,
+      botMode,
       status: 'LOBBY',
       hostSeatId: 'p1',
       seats,
+      spectators: [],
+      nextSpectatorNum: 1,
       gameState: null,
+      turnStartedAt: nowMs,
       createdAt: nowMs,
       lastActivityAt: nowMs,
       allDisconnectedAt: null,
       timers: [],
       seatTakeoverTimers: new Map(),
+      nightStats: new Map(),
+      nightRoundsCompleted: 0,
+      rotationCount: 0,
+      lastRotationNote: null,
     };
 
+    this.applyBotPersonasToRoomSeats(room);
     this.rooms.set(roomCode, room);
-    this.connToRoom.set(conn.id, { roomCode, seatId: 'p1', conn });
+    this.connToRoom.set(conn.id, { roomCode, seatId: 'p1', spectatorId: null, conn });
 
     conn.send({
       type: 'SESSION_JOINED',
       credentials: { roomCode, seatId: 'p1', sessionToken },
-      room: this.buildSnapshot(room, 'p1'),
+      room: this.buildSnapshot(room, 'p1', null),
     });
 
     return { roomCode, seatId: 'p1', sessionToken };
@@ -317,7 +365,13 @@ export class RoomManager {
       userId?: string;
       username?: string;
     }
-  ): { roomCode: string; seatId: 'p1' | 'p2' | 'p3' | 'p4'; sessionToken: string } {
+  ): {
+    roomCode: string;
+    seatId: 'p1' | 'p2' | 'p3' | 'p4';
+    spectatorId?: string;
+    isSpectator?: boolean;
+    sessionToken: string;
+  } {
     this.detachConnection(conn.id, false);
     this.sweepExpiredRooms();
 
@@ -326,50 +380,112 @@ export class RoomManager {
     if (!room) {
       throw new Error(`Room "${code}" tidak ditemukan atau sudah berakhir.`);
     }
-    if (room.status !== 'LOBBY') {
-      throw new Error('Permainan di room ini sudah dimulai.');
-    }
 
-    const emptySeat = room.seats.find((s) => s.isBot && s.sessionToken === null);
-    if (!emptySeat) {
-      throw new Error('Room sudah penuh (4/4 pemain).');
-    }
+    const emptySeat =
+      room.status === 'LOBBY'
+        ? room.seats.find((s) => s.isBot && s.sessionToken === null)
+        : undefined;
 
     const sessionToken = crypto.randomBytes(16).toString('hex');
-    emptySeat.isBot = false;
-    emptySeat.aiControlled = false;
-    emptySeat.aiTakeoverReason = null;
-    emptySeat.inBackground = false;
-    emptySeat.name = sanitizePlayerName(
-      params.playerName,
-      `Pemain ${emptySeat.seatIndex + 1}`
-    );
-    emptySeat.avatarId = isValidAvatarId(params.avatarId) ? params.avatarId : undefined;
+    const cleanAvatar = isValidAvatarId(params.avatarId) ? params.avatarId : undefined;
     const explicitUserId = normalizeUserId(params.userId ?? '');
+
+    if (emptySeat) {
+      emptySeat.isBot = false;
+      emptySeat.botPersonaId = undefined;
+      emptySeat.aiControlled = false;
+      emptySeat.aiTakeoverReason = null;
+      emptySeat.inBackground = false;
+      emptySeat.name = sanitizePlayerName(
+        params.playerName,
+        `Pemain ${emptySeat.seatIndex + 1}`
+      );
+      emptySeat.avatarId = cleanAvatar;
+      if (explicitUserId && !this.userIdByConnId.has(conn.id)) {
+        this.registerProfile(conn, {
+          userId: explicitUserId,
+          displayName: emptySeat.name,
+          username: params.username,
+          avatarId: emptySeat.avatarId,
+        });
+      }
+      emptySeat.userId = this.userIdByConnId.get(conn.id) ?? (explicitUserId || undefined);
+      emptySeat.sessionToken = sessionToken;
+      emptySeat.connId = conn.id;
+
+      room.lastActivityAt = this.now();
+      room.allDisconnectedAt = null;
+      this.connToRoom.set(conn.id, {
+        roomCode: code,
+        seatId: emptySeat.seatId,
+        spectatorId: null,
+        conn,
+      });
+
+      conn.send({
+        type: 'SESSION_JOINED',
+        credentials: { roomCode: code, seatId: emptySeat.seatId, sessionToken },
+        room: this.buildSnapshot(room, emptySeat.seatId, null),
+      });
+      this.broadcastRoomState(room, conn.id);
+
+      return { roomCode: code, seatId: emptySeat.seatId, sessionToken };
+    }
+
+    // Room has 4 players seated or match is already running -> let 5th+ friend join as Spectator
+    if (room.spectators.length >= DEFAULT_MAX_SPECTATORS) {
+      throw new Error('Room dan bangku penonton sudah penuh (maks 4 pemain + 4 penonton).');
+    }
+
+    const spectatorId = `spec-${room.nextSpectatorNum++}`;
+    const specName = sanitizePlayerName(params.playerName, `Penonton ${room.spectators.length + 1}`);
     if (explicitUserId && !this.userIdByConnId.has(conn.id)) {
       this.registerProfile(conn, {
         userId: explicitUserId,
-        displayName: emptySeat.name,
+        displayName: specName,
         username: params.username,
-        avatarId: emptySeat.avatarId,
+        avatarId: cleanAvatar,
       });
     }
-    emptySeat.userId = this.userIdByConnId.get(conn.id) ?? (explicitUserId || undefined);
-    emptySeat.sessionToken = sessionToken;
-    emptySeat.connId = conn.id;
-
+    const specUserId = this.userIdByConnId.get(conn.id) ?? (explicitUserId || undefined);
+    const spectator: InternalSpectator = {
+      spectatorId,
+      name: specName,
+      avatarId: cleanAvatar,
+      userId: specUserId,
+      username: params.username?.trim().slice(0, 20),
+      sessionToken,
+      connId: conn.id,
+      voiceMode: 'OFF',
+      isSpeaking: false,
+      lastEmoteAt: 0,
+    };
+    room.spectators.push(spectator);
     room.lastActivityAt = this.now();
     room.allDisconnectedAt = null;
-    this.connToRoom.set(conn.id, { roomCode: code, seatId: emptySeat.seatId, conn });
+    this.connToRoom.set(conn.id, { roomCode: code, seatId: null, spectatorId, conn });
 
     conn.send({
       type: 'SESSION_JOINED',
-      credentials: { roomCode: code, seatId: emptySeat.seatId, sessionToken },
-      room: this.buildSnapshot(room, emptySeat.seatId),
+      credentials: {
+        roomCode: code,
+        seatId: 'p1',
+        spectatorId,
+        isSpectator: true,
+        inGame: room.status === 'IN_GAME',
+        sessionToken,
+      },
+      room: this.buildSnapshot(room, 'p1', spectatorId),
     });
     this.broadcastRoomState(room, conn.id);
 
-    return { roomCode: code, seatId: emptySeat.seatId, sessionToken };
+    return {
+      roomCode: code,
+      seatId: 'p1',
+      spectatorId,
+      isSpectator: true,
+      sessionToken,
+    };
   }
 
   reconnectRoom(
@@ -377,6 +493,7 @@ export class RoomManager {
     params: {
       roomCode: string;
       seatId: 'p1' | 'p2' | 'p3' | 'p4';
+      spectatorId?: string;
       sessionToken: string;
     }
   ): void {
@@ -390,8 +507,90 @@ export class RoomManager {
       return;
     }
 
-    const seat = room.seats.find((s) => s.seatId === params.seatId);
-    if (!seat || seat.isBot || seat.sessionToken !== params.sessionToken) {
+    if (params.spectatorId) {
+      const spec = room.spectators.find(
+        (sp) => sp.spectatorId === params.spectatorId && sp.sessionToken === params.sessionToken
+      );
+      // Note: if spectator was promoted to a human seat during Kalah Gantian while offline, find seat by sessionToken!
+      const promotedSeat = room.seats.find(
+        (s) => !s.isBot && s.sessionToken === params.sessionToken
+      );
+      if (promotedSeat) {
+        this.attachReconnectedSeat(conn, room, promotedSeat, params.sessionToken);
+        return;
+      }
+      if (!spec) {
+        conn.send({
+          type: 'ROOM_CLOSED',
+          reason: 'Sesi penonton tidak valid atau sudah berakhir.',
+        });
+        return;
+      }
+      if (spec.connId && spec.connId !== conn.id) {
+        this.connToRoom.delete(spec.connId);
+      }
+      this.detachConnection(conn.id, false);
+      spec.connId = conn.id;
+      room.lastActivityAt = this.now();
+      room.allDisconnectedAt = null;
+      this.connToRoom.set(conn.id, {
+        roomCode: code,
+        seatId: null,
+        spectatorId: spec.spectatorId,
+        conn,
+      });
+      conn.send({
+        type: 'SESSION_JOINED',
+        credentials: {
+          roomCode: code,
+          seatId: 'p1',
+          spectatorId: spec.spectatorId,
+          isSpectator: true,
+          inGame: room.status === 'IN_GAME',
+          sessionToken: params.sessionToken,
+        },
+        room: this.buildSnapshot(room, 'p1', spec.spectatorId),
+      });
+      this.broadcastRoomState(room, conn.id);
+      return;
+    }
+
+    // Check by seatId, or fallback by sessionToken in case player rotated into spectator slot
+    const seat = room.seats.find(
+      (s) => s.seatId === params.seatId && !s.isBot && s.sessionToken === params.sessionToken
+    );
+    if (!seat) {
+      const rotatedSpec = room.spectators.find((sp) => sp.sessionToken === params.sessionToken);
+      if (rotatedSpec) {
+        if (rotatedSpec.connId && rotatedSpec.connId !== conn.id) {
+          this.connToRoom.delete(rotatedSpec.connId);
+        }
+        this.detachConnection(conn.id, false);
+        rotatedSpec.connId = conn.id;
+        room.lastActivityAt = this.now();
+        room.allDisconnectedAt = null;
+        this.connToRoom.set(conn.id, {
+          roomCode: code,
+          seatId: null,
+          spectatorId: rotatedSpec.spectatorId,
+          conn,
+        });
+        conn.send({
+          type: 'SESSION_JOINED',
+          credentials: {
+            roomCode: code,
+            seatId: 'p1',
+            spectatorId: rotatedSpec.spectatorId,
+            isSpectator: true,
+            inGame: room.status === 'IN_GAME',
+            sessionToken: params.sessionToken,
+          },
+          room: this.buildSnapshot(room, 'p1', rotatedSpec.spectatorId),
+        });
+        this.broadcastRoomState(room, conn.id);
+        return;
+      }
+
       conn.send({
         type: 'ROOM_CLOSED',
         reason: 'Sesi room tidak valid atau sudah digantikan.',
@@ -399,6 +598,15 @@ export class RoomManager {
       return;
     }
 
+    this.attachReconnectedSeat(conn, room, seat, params.sessionToken);
+  }
+
+  private attachReconnectedSeat(
+    conn: ClientConnection,
+    room: InternalRoom,
+    seat: InternalSeat,
+    sessionToken: string
+  ): void {
     // Detach stale previous socket for this seat if still registered
     if (seat.connId && seat.connId !== conn.id) {
       this.connToRoom.delete(seat.connId);
@@ -415,12 +623,22 @@ export class RoomManager {
     }
     room.lastActivityAt = this.now();
     room.allDisconnectedAt = null;
-    this.connToRoom.set(conn.id, { roomCode: code, seatId: seat.seatId, conn });
+    this.connToRoom.set(conn.id, {
+      roomCode: room.roomCode,
+      seatId: seat.seatId,
+      spectatorId: null,
+      conn,
+    });
 
     conn.send({
       type: 'SESSION_JOINED',
-      credentials: { roomCode: code, seatId: seat.seatId, sessionToken: params.sessionToken },
-      room: this.buildSnapshot(room, seat.seatId),
+      credentials: {
+        roomCode: room.roomCode,
+        seatId: seat.seatId,
+        inGame: room.status === 'IN_GAME',
+        sessionToken,
+      },
+      room: this.buildSnapshot(room, seat.seatId, null),
     });
     this.broadcastRoomState(room, conn.id);
 
@@ -935,6 +1153,251 @@ export class RoomManager {
     });
   }
 
+  setRoomBotMode(connId: string, botMode: RoomBotMode): void {
+    const { room, seat } = this.requireMembership(connId);
+    if (room.hostSeatId !== seat.seatId) {
+      throw new Error('Hanya Host yang dapat mengganti squad bot.');
+    }
+    if (room.status !== 'LOBBY') {
+      throw new Error('Pengaturan bot hanya bisa diubah saat di Lobby.');
+    }
+    room.botMode = botMode === 'TONGKRONGAN' ? 'TONGKRONGAN' : 'STANDARD';
+    this.applyBotPersonasToRoomSeats(room);
+    room.lastActivityAt = this.now();
+    this.broadcastRoomState(room);
+  }
+
+  swapSpectatorSeat(
+    connId: string,
+    spectatorId: string,
+    targetSeatId?: 'p1' | 'p2' | 'p3' | 'p4'
+  ): void {
+    const { room, seat } = this.requireMembership(connId);
+    if (room.hostSeatId !== seat.seatId) {
+      throw new Error('Hanya Host yang bisa mengatur pertukaran kursi.');
+    }
+    if (room.status !== 'LOBBY') {
+      throw new Error('Pertukaran manual hanya bisa dilakukan di Lobby. Gunakan Kalah Gantian setelah match.');
+    }
+    const specIdx = room.spectators.findIndex((sp) => sp.spectatorId === spectatorId);
+    if (specIdx < 0) {
+      throw new Error('Penonton tidak ditemukan di room.');
+    }
+    const targetSeat = targetSeatId
+      ? room.seats.find((s) => s.seatId === targetSeatId)
+      : room.seats.find((s) => s.isBot) ?? room.seats.find((s) => s.seatId !== room.hostSeatId);
+    if (!targetSeat) {
+      throw new Error('Kursi tujuan tidak ditemukan.');
+    }
+
+    const spec = room.spectators[specIdx]!;
+    room.spectators.splice(specIdx, 1);
+
+    // Move previous human occupant (if any) into spectator bench
+    if (!targetSeat.isBot && targetSeat.sessionToken) {
+      const displacedSpecId = `spec-${room.nextSpectatorNum++}`;
+      const displaced: InternalSpectator = {
+        spectatorId: displacedSpecId,
+        name: targetSeat.name,
+        avatarId: targetSeat.avatarId,
+        userId: targetSeat.userId,
+        username: targetSeat.userId ? this.directoryByUserId.get(targetSeat.userId)?.entry.username : undefined,
+        sessionToken: targetSeat.sessionToken,
+        connId: targetSeat.connId,
+        voiceMode: targetSeat.voiceMode,
+        isSpeaking: false,
+        lastEmoteAt: 0,
+      };
+      room.spectators.push(displaced);
+      if (targetSeat.connId) {
+        const prevConnEntry = this.connToRoom.get(targetSeat.connId);
+        if (prevConnEntry) {
+          this.connToRoom.set(targetSeat.connId, {
+            roomCode: room.roomCode,
+            seatId: null,
+            spectatorId: displacedSpecId,
+            conn: prevConnEntry.conn,
+          });
+          prevConnEntry.conn.send({
+            type: 'SESSION_JOINED',
+            credentials: {
+              roomCode: room.roomCode,
+              seatId: 'p1',
+              spectatorId: displacedSpecId,
+              isSpectator: true,
+              sessionToken: displaced.sessionToken,
+            },
+            room: this.buildSnapshot(room, 'p1', displacedSpecId),
+          });
+        }
+      }
+      if (room.hostSeatId === targetSeat.seatId) {
+        room.hostSeatId = 'p1';
+      }
+    }
+
+    targetSeat.isBot = false;
+    targetSeat.botPersonaId = undefined;
+    targetSeat.aiControlled = false;
+    targetSeat.aiTakeoverReason = null;
+    targetSeat.inBackground = false;
+    targetSeat.name = spec.name;
+    targetSeat.avatarId = spec.avatarId;
+    targetSeat.userId = spec.userId;
+    targetSeat.sessionToken = spec.sessionToken;
+    targetSeat.connId = spec.connId;
+    targetSeat.voiceMode = spec.voiceMode;
+    targetSeat.isSpeaking = false;
+
+    if (spec.connId) {
+      const specConnEntry = this.connToRoom.get(spec.connId);
+      if (specConnEntry) {
+        this.connToRoom.set(spec.connId, {
+          roomCode: room.roomCode,
+          seatId: targetSeat.seatId,
+          spectatorId: null,
+          conn: specConnEntry.conn,
+        });
+        specConnEntry.conn.send({
+          type: 'SESSION_JOINED',
+          credentials: {
+            roomCode: room.roomCode,
+            seatId: targetSeat.seatId,
+            sessionToken: spec.sessionToken,
+          },
+          room: this.buildSnapshot(room, targetSeat.seatId, null),
+        });
+      }
+    }
+
+    room.lastActivityAt = this.now();
+    this.broadcastRoomState(room);
+  }
+
+  rotateLoserAndStartMatch(connId: string): void {
+    const { room, seat } = this.requireActiveGame(connId);
+    const hostSeat = room.seats.find((s) => s.seatId === room.hostSeatId);
+    const hostUnavailable =
+      !hostSeat || hostSeat.connId === null || hostSeat.aiControlled || hostSeat.isBot;
+    if (room.hostSeatId !== seat.seatId && !hostUnavailable) {
+      throw new Error('Menunggu Host untuk memulai match baru.');
+    }
+    if (room.gameState?.phase !== 'ROUND_OVER') {
+      throw new Error('Match saat ini belum selesai ronde.');
+    }
+
+    let note: string | null = null;
+    if (room.spectators.length > 0 && room.gameState) {
+      // Find lowest-ranked (highest score) human seat to swap with first spectator in queue
+      const humanSeats = room.seats.filter((s) => !s.isBot);
+      const rankedHumans = [...humanSeats].sort((a, b) => {
+        const pa = room.gameState!.players.find((p) => p.id === a.seatId);
+        const pb = room.gameState!.players.find((p) => p.id === b.seatId);
+        const diff = (pb?.totalScore ?? 0) - (pa?.totalScore ?? 0);
+        if (diff !== 0) return diff;
+        if (Boolean(pb?.isBute) !== Boolean(pa?.isBute)) return pb?.isBute ? 1 : -1;
+        return b.seatIndex - a.seatIndex;
+      });
+      const loserSeat = rankedHumans[0];
+      const nextSpec = room.spectators.shift();
+
+      if (loserSeat && nextSpec && loserSeat.sessionToken) {
+        const outName = loserSeat.name;
+        const inName = nextSpec.name;
+        const newSpecId = `spec-${room.nextSpectatorNum++}`;
+        const displaced: InternalSpectator = {
+          spectatorId: newSpecId,
+          name: loserSeat.name,
+          avatarId: loserSeat.avatarId,
+          userId: loserSeat.userId,
+          username: loserSeat.userId ? this.directoryByUserId.get(loserSeat.userId)?.entry.username : undefined,
+          sessionToken: loserSeat.sessionToken,
+          connId: loserSeat.connId,
+          voiceMode: loserSeat.voiceMode,
+          isSpeaking: false,
+          lastEmoteAt: 0,
+        };
+        room.spectators.push(displaced);
+
+        if (loserSeat.connId) {
+          const loserConnEntry = this.connToRoom.get(loserSeat.connId);
+          if (loserConnEntry) {
+            this.connToRoom.set(loserSeat.connId, {
+              roomCode: room.roomCode,
+              seatId: null,
+              spectatorId: newSpecId,
+              conn: loserConnEntry.conn,
+            });
+            loserConnEntry.conn.send({
+              type: 'SESSION_JOINED',
+              credentials: {
+                roomCode: room.roomCode,
+                seatId: 'p1',
+                spectatorId: newSpecId,
+                isSpectator: true,
+                inGame: true,
+                sessionToken: displaced.sessionToken,
+              },
+              room: this.buildSnapshot(room, 'p1', newSpecId),
+            });
+          }
+        }
+
+        loserSeat.isBot = false;
+        loserSeat.botPersonaId = undefined;
+        loserSeat.aiControlled = false;
+        loserSeat.aiTakeoverReason = null;
+        loserSeat.inBackground = false;
+        loserSeat.name = nextSpec.name;
+        loserSeat.avatarId = nextSpec.avatarId;
+        loserSeat.userId = nextSpec.userId;
+        loserSeat.sessionToken = nextSpec.sessionToken;
+        loserSeat.connId = nextSpec.connId;
+        loserSeat.voiceMode = nextSpec.voiceMode;
+        loserSeat.isSpeaking = false;
+
+        if (nextSpec.connId) {
+          const inConnEntry = this.connToRoom.get(nextSpec.connId);
+          if (inConnEntry) {
+            this.connToRoom.set(nextSpec.connId, {
+              roomCode: room.roomCode,
+              seatId: loserSeat.seatId,
+              spectatorId: null,
+              conn: inConnEntry.conn,
+            });
+            inConnEntry.conn.send({
+              type: 'SESSION_JOINED',
+              credentials: {
+                roomCode: room.roomCode,
+                seatId: loserSeat.seatId,
+                inGame: true,
+                sessionToken: nextSpec.sessionToken,
+              },
+              room: this.buildSnapshot(room, loserSeat.seatId, null),
+            });
+          }
+        }
+
+        // Host stays with an active seated human so table controls keep flowing
+        if (room.hostSeatId === loserSeat.seatId && !loserSeat.connId) {
+          const fallbackHost = room.seats.find((s) => !s.isBot && s.connId !== null);
+          if (fallbackHost) room.hostSeatId = fallbackHost.seatId;
+        }
+
+        room.rotationCount += 1;
+        note = `Kalah Gantian #${room.rotationCount}: ${outName} istirahat → ${inName} turun ke kursi ${loserSeat.seatIndex + 1}!`;
+        room.lastRotationNote = note;
+      }
+    }
+
+    room.gameState = this.buildRoomMatchState(room, note ?? undefined);
+    room.turnStartedAt = this.now();
+    room.lastActivityAt = room.turnStartedAt;
+
+    this.broadcastRoomState(room);
+    this.scheduleBots(room, this.openingDealGraceMs);
+  }
+
   startMatch(connId: string): void {
     const { room, seat } = this.requireMembership(connId);
     if (room.hostSeatId !== seat.seatId) {
@@ -944,29 +1407,11 @@ export class RoomManager {
       throw new Error('Permainan sudah berjalan.');
     }
 
-    const playerNames: [string, string, string, string] = [
-      room.seats[0]!.name,
-      room.seats[1]!.name,
-      room.seats[2]!.name,
-      room.seats[3]!.name,
-    ];
-    const baseState = createMatch({
-      targetScore: room.targetScore,
-      wildcardPointValue: room.wildcardPointValue,
-      playerNames,
-    });
-
-    const syncedState: GameState = {
-      ...baseState,
-      players: baseState.players.map((p, idx) => ({
-        ...p,
-        isBot: room.seats[idx]!.isBot,
-      })),
-    };
-
+    this.applyBotPersonasToRoomSeats(room);
     room.status = 'IN_GAME';
-    room.gameState = syncedState;
-    room.lastActivityAt = this.now();
+    room.gameState = this.buildRoomMatchState(room);
+    room.turnStartedAt = this.now();
+    room.lastActivityAt = room.turnStartedAt;
 
     this.broadcastRoomState(room);
     this.scheduleBots(room, this.openingDealGraceMs);
@@ -1007,92 +1452,119 @@ export class RoomManager {
   }
 
   handleSendEmote(connId: string, emoteId: EmoteId): void {
-    const { room, seat } = this.requireMembership(connId);
+    const { room, seat, spectator, participantId, participantName, isSpectator } =
+      this.requireParticipant(connId);
     const emote = getTableEmote(emoteId);
     if (!emote) {
       throw new Error('Emote tidak dikenal.');
     }
 
+    const actor = seat ?? spectator!;
     const nowMs = this.now();
-    if (nowMs - seat.lastEmoteAt < 500) {
+    if (nowMs - actor.lastEmoteAt < 500) {
       return; // Lightweight anti-spam guard
     }
-    seat.lastEmoteAt = nowMs;
+    actor.lastEmoteAt = nowMs;
     room.lastActivityAt = nowMs;
 
-    const payload: ServerWsMessage = {
+    this.broadcastMessage(room, {
       type: 'EMOTE_BROADCAST',
-      seatId: seat.seatId,
-      playerName: seat.name,
+      seatId: participantId,
+      playerName: participantName,
+      isSpectator,
       emoteId: emote.id,
       timestamp: nowMs,
-    };
+    });
+  }
 
-    for (const targetSeat of room.seats) {
-      if (!targetSeat.connId) continue;
-      this.connToRoom.get(targetSeat.connId)?.conn.send(payload);
+  handleSendChat(connId: string, rawText: string): void {
+    const { room, seat, spectator, participantId, participantName, isSpectator } =
+      this.requireParticipant(connId);
+    const cleaned = String(rawText ?? '').replace(/\s+/g, ' ').trim().slice(0, 80);
+    if (!cleaned) return;
+
+    const actor = seat ?? spectator!;
+    const nowMs = this.now();
+    if (nowMs - actor.lastEmoteAt < 450) {
+      return;
     }
+    actor.lastEmoteAt = nowMs;
+    room.lastActivityAt = nowMs;
+
+    this.broadcastMessage(room, {
+      type: 'CHAT_BROADCAST',
+      senderId: participantId,
+      senderName: participantName,
+      isSpectator,
+      text: cleaned,
+      timestamp: nowMs,
+    });
   }
 
   handleThrowTomato(connId: string, targetSeatId: 'p1' | 'p2' | 'p3' | 'p4'): void {
-    const { room, seat } = this.requireMembership(connId);
+    const { room, seat, spectator, participantId, participantName } =
+      this.requireParticipant(connId);
     const targetSeat = room.seats.find((s) => s.seatId === targetSeatId);
     if (!targetSeat) {
       throw new Error('Target pemain tidak ditemukan di room.');
     }
-    if (targetSeat.seatId === seat.seatId) {
+    if (seat && targetSeat.seatId === seat.seatId) {
       return;
     }
 
+    const actor = seat ?? spectator!;
     const nowMs = this.now();
-    if (nowMs - seat.lastEmoteAt < 800) {
+    if (nowMs - actor.lastEmoteAt < 800) {
       return; // Lightweight anti-spam guard
     }
-    seat.lastEmoteAt = nowMs;
+    actor.lastEmoteAt = nowMs;
     room.lastActivityAt = nowMs;
 
-    const payload: ServerWsMessage = {
+    const targetStats = this.getOrInitNightStat(room, targetSeat);
+    targetStats.tomatoesReceived += 1;
+
+    this.broadcastMessage(room, {
       type: 'TOMATO_THROWN',
-      fromSeatId: seat.seatId,
+      fromSeatId: participantId,
       targetSeatId: targetSeat.seatId,
-      fromName: seat.name,
+      fromName: participantName,
       targetName: targetSeat.name,
       timestamp: nowMs,
-    };
-
-    for (const viewerSeat of room.seats) {
-      if (!viewerSeat.connId) continue;
-      this.connToRoom.get(viewerSeat.connId)?.conn.send(payload);
-    }
+    });
   }
 
   handleVoiceState(connId: string, voiceMode: MicMode, isSpeaking: boolean): void {
-    const { room, seat } = this.requireMembership(connId);
+    const { room, seat, spectator } = this.requireParticipant(connId);
     const safeMode: MicMode =
       voiceMode === 'OPEN_MIC' || voiceMode === 'PTT' ? voiceMode : 'OFF';
-    seat.voiceMode = safeMode;
-    seat.isSpeaking = safeMode === 'OFF' ? false : Boolean(isSpeaking);
+    const target = seat ?? spectator!;
+    target.voiceMode = safeMode;
+    target.isSpeaking = safeMode === 'OFF' ? false : Boolean(isSpeaking);
     room.lastActivityAt = this.now();
     this.broadcastRoomState(room);
   }
 
   handleRtcSignal(
     connId: string,
-    toSeatId: 'p1' | 'p2' | 'p3' | 'p4',
+    toSeatId: string,
     signal: RtcSignalPayload
   ): void {
-    const { room, seat } = this.requireMembership(connId);
-    if (toSeatId === seat.seatId) return;
+    const { room, participantId } = this.requireParticipant(connId);
+    if (toSeatId === participantId) return;
 
-    const targetSeat = room.seats.find((s) => s.seatId === toSeatId);
-    if (!targetSeat || targetSeat.isBot || !targetSeat.connId) {
+    const targetSeat = room.seats.find((s) => s.seatId === toSeatId && !s.isBot);
+    const targetSpec = !targetSeat
+      ? room.spectators.find((sp) => sp.spectatorId === toSeatId)
+      : undefined;
+    const targetConnId = targetSeat?.connId ?? targetSpec?.connId;
+    if (!targetConnId) {
       return;
     }
 
     room.lastActivityAt = this.now();
-    this.connToRoom.get(targetSeat.connId)?.conn.send({
+    this.connToRoom.get(targetConnId)?.conn.send({
       type: 'RTC_SIGNAL',
-      fromSeatId: seat.seatId,
+      fromSeatId: participantId,
       signal,
     });
   }
@@ -1138,9 +1610,31 @@ export class RoomManager {
   ): void {
     const prevPhase = room.gameState?.phase;
     const prevRedeal = room.gameState?.redealCount ?? 0;
+    const prevTurnIdx = room.gameState?.currentTurnIndex ?? -1;
+    const prevLogCount = room.gameState?.logs.length ?? 0;
+    const nowMs = this.now();
 
     room.gameState = nextState;
-    room.lastActivityAt = this.now();
+    room.lastActivityAt = nowMs;
+
+    if (
+      prevPhase !== nextState.phase ||
+      prevTurnIdx !== nextState.currentTurnIndex ||
+      nextState.redealCount > prevRedeal
+    ) {
+      room.turnStartedAt = nowMs;
+    }
+
+    // Track "Nyolok / Nempel" layoffs for Night Recap ("Aib Tongkrongan")
+    const newLogs = nextState.logs.slice(prevLogCount);
+    for (const log of newLogs) {
+      if (log.type === 'layoff') {
+        const seat = room.seats.find((s) => s.seatId === log.playerId);
+        if (seat) {
+          this.getOrInitNightStat(room, seat).layoffsCount += 1;
+        }
+      }
+    }
 
     if (
       prevPhase !== 'ROUND_OVER' &&
@@ -1148,16 +1642,29 @@ export class RoomManager {
       nextState.lastRoundSummary
     ) {
       const summary = nextState.lastRoundSummary;
+      room.nightRoundsCompleted += 1;
+      const highestNewTotal = Math.max(...summary.scores.map((sc) => sc.newTotal));
+
       for (const seat of room.seats) {
-        if (seat.isBot || !seat.userId) continue;
         const scoreEntry = summary.scores.find((s) => s.playerId === seat.seatId);
+        if (scoreEntry) {
+          const st = this.getOrInitNightStat(room, seat);
+          st.roundsPlayed += 1;
+          st.totalNetDelta += scoreEntry.delta;
+          if (summary.winnerId === seat.seatId) st.wins += 1;
+          if (scoreEntry.reason === 'BUTE') st.buteCount += 1;
+          if (summary.newlyCrownedRt?.playerId === seat.seatId) st.rtCount += 1;
+          if (scoreEntry.newTotal === highestNewTotal && highestNewTotal > 0) st.bottomCount += 1;
+        }
+
+        if (seat.isBot || !seat.userId) continue;
         if (!scoreEntry) continue;
         const updatedAcc = this.accountStore.recordOnlineRoundOutcome({
           userId: seat.userId,
           reason: scoreEntry.reason,
           crownedRt: summary.newlyCrownedRt?.playerId === seat.seatId,
           delta: scoreEntry.delta,
-          nowMs: this.now(),
+          nowMs,
         });
         if (updatedAcc) {
           const existingDir = this.directoryByUserId.get(updatedAcc.userId);
@@ -1276,7 +1783,11 @@ export class RoomManager {
             if (!this.isSeatAiActive(room, liveBot.id)) return;
 
             try {
-              const decision = chooseBotOpeningMove(liveBot.hand);
+              const decision = chooseBotOpeningMove(
+                liveBot.hand,
+                room.gameState.soloDifficulty ?? 'MEDIUM',
+                liveBot.botPersonaId
+              );
               const updated =
                 decision.type === 'BUTE'
                   ? declareBute(room.gameState, liveBot.id)
@@ -1367,7 +1878,12 @@ export class RoomManager {
           if (!turnPlayer || !this.isSeatAiActive(room, turnPlayer.id)) return;
 
           try {
-            const action = chooseBotTurnAction(room.gameState, turnPlayer.id);
+            const action = chooseBotTurnAction(
+              room.gameState,
+              turnPlayer.id,
+              room.gameState.soloDifficulty ?? 'MEDIUM',
+              turnPlayer.botPersonaId
+            );
             const updated = applyTurnAction(room.gameState, turnPlayer.id, action);
             this.commitGameState(room, updated);
           } catch {
@@ -1430,6 +1946,28 @@ export class RoomManager {
     const room = this.rooms.get(entry.roomCode);
     if (!room) return;
 
+    if (entry.spectatorId) {
+      const specIdx = room.spectators.findIndex((sp) => sp.spectatorId === entry.spectatorId);
+      if (specIdx >= 0) {
+        const spec = room.spectators[specIdx]!;
+        if (spec.connId === connId) {
+          spec.connId = null;
+          spec.voiceMode = 'OFF';
+          spec.isSpeaking = false;
+        }
+        if (isExplicitLeave) {
+          room.spectators.splice(specIdx, 1);
+        }
+      }
+      const connectedHumans = room.seats.filter((s) => !s.isBot && s.connId !== null);
+      const connectedSpecs = room.spectators.filter((sp) => sp.connId !== null);
+      if (connectedHumans.length === 0 && connectedSpecs.length === 0) {
+        room.allDisconnectedAt = this.now();
+      }
+      this.broadcastRoomState(room);
+      return;
+    }
+
     const seat = room.seats.find((s) => s.seatId === entry.seatId);
     if (!seat || seat.connId !== connId) return;
 
@@ -1445,8 +1983,8 @@ export class RoomManager {
       if (room.status === 'LOBBY') {
         seat.isBot = true;
         seat.userId = undefined;
-        seat.name = DEFAULT_BOT_NAMES[seat.seatIndex] ?? `Bot ${seat.seatIndex + 1}`;
         seat.sessionToken = null;
+        this.applyBotPersonasToRoomSeats(room);
       } else {
         // Explicit leave mid-game hands seat over to server Bot AI so match continues
         seat.isBot = true;
@@ -1476,13 +2014,17 @@ export class RoomManager {
     }
 
     const connectedHumans = room.seats.filter((s) => !s.isBot && s.connId !== null);
-    if (connectedHumans.length === 0) {
+    const connectedSpecs = room.spectators.filter((sp) => sp.connId !== null);
+    if (connectedHumans.length === 0 && connectedSpecs.length === 0) {
       const remainingHumans = room.seats.filter((s) => !s.isBot);
       if (remainingHumans.length === 0 || (isExplicitLeave && room.status === 'LOBBY')) {
         this.destroyRoom(room, 'Semua pemain meninggalkan room.');
         return;
       }
       room.allDisconnectedAt = this.now();
+    } else if (connectedHumans.length === 0 && isExplicitLeave && room.status === 'LOBBY') {
+      this.destroyRoom(room, 'Semua pemain meninggalkan room.');
+      return;
     } else if (isExplicitLeave && room.status === 'IN_GAME') {
       this.scheduleBots(room);
     }
@@ -1505,6 +2047,15 @@ export class RoomManager {
         }
       }
     }
+    for (const spec of room.spectators) {
+      if (spec.connId) {
+        const connEntry = this.connToRoom.get(spec.connId);
+        if (connEntry) {
+          connEntry.conn.send({ type: 'ROOM_CLOSED', reason });
+          this.connToRoom.delete(spec.connId);
+        }
+      }
+    }
     this.rooms.delete(room.roomCode);
   }
 
@@ -1515,6 +2066,17 @@ export class RoomManager {
     room.timers = [];
   }
 
+  private broadcastMessage(room: InternalRoom, msg: ServerWsMessage, skipConnId?: string): void {
+    for (const seat of room.seats) {
+      if (!seat.connId || seat.connId === skipConnId) continue;
+      this.connToRoom.get(seat.connId)?.conn.send(msg);
+    }
+    for (const spec of room.spectators) {
+      if (!spec.connId || spec.connId === skipConnId) continue;
+      this.connToRoom.get(spec.connId)?.conn.send(msg);
+    }
+  }
+
   private broadcastRoomState(room: InternalRoom, skipConnId?: string): void {
     for (const seat of room.seats) {
       if (!seat.connId || seat.connId === skipConnId) continue;
@@ -1522,15 +2084,26 @@ export class RoomManager {
       if (!entry) continue;
       entry.conn.send({
         type: 'ROOM_STATE',
-        room: this.buildSnapshot(room, seat.seatId),
+        room: this.buildSnapshot(room, seat.seatId, null),
+      });
+    }
+    for (const spec of room.spectators) {
+      if (!spec.connId || spec.connId === skipConnId) continue;
+      const entry = this.connToRoom.get(spec.connId);
+      if (!entry) continue;
+      entry.conn.send({
+        type: 'ROOM_STATE',
+        room: this.buildSnapshot(room, 'p1', spec.spectatorId),
       });
     }
   }
 
   private buildSnapshot(
     room: InternalRoom,
-    viewerSeatId: 'p1' | 'p2' | 'p3' | 'p4'
+    viewerSeatId: 'p1' | 'p2' | 'p3' | 'p4',
+    viewerSpectatorId: string | null = null
   ): OnlineRoomSnapshot {
+    const isSpectator = Boolean(viewerSpectatorId);
     const seats: OnlineSeatSummary[] = room.seats.map((s) => {
       const dirEntry = s.userId ? this.directoryByUserId.get(s.userId)?.entry : undefined;
       const acctEntry = s.userId ? this.accountStore.getPublicProfile(s.userId) : null;
@@ -1541,6 +2114,7 @@ export class RoomManager {
         avatarId: s.avatarId,
         userId: s.isBot ? undefined : s.userId,
         username: s.isBot ? undefined : (acctEntry?.username ?? dirEntry?.username),
+        botPersonaId: s.isBot ? s.botPersonaId : undefined,
         isHost: room.hostSeatId === s.seatId,
         isBot: s.isBot,
         connected: s.isBot ? true : s.connId !== null,
@@ -1556,24 +2130,164 @@ export class RoomManager {
       };
     });
 
+    const spectators: OnlineSpectatorSummary[] = room.spectators.map((sp) => ({
+      spectatorId: sp.spectatorId,
+      name: sp.name,
+      avatarId: sp.avatarId,
+      userId: sp.userId,
+      username: sp.username,
+      connected: sp.connId !== null,
+      voiceMode: sp.voiceMode,
+      isSpeaking: sp.isSpeaking,
+    }));
+
+    const turnTimeoutMs =
+      room.gameState?.phase === 'OPENING' ? this.openingAfkTimeoutMs : this.turnAfkTimeoutMs;
+
     return {
       roomCode: room.roomCode,
       targetScore: room.targetScore,
       wildcardPointValue: room.wildcardPointValue,
       botSpeedMs: room.botSpeedMs,
+      botMode: room.botMode,
       status: room.status,
       hostSeatId: room.hostSeatId,
       yourSeatId: viewerSeatId,
+      yourSpectatorId: viewerSpectatorId,
+      isSpectator,
       seats,
+      spectators,
+      turnStartedAt: room.turnStartedAt,
+      turnTimeoutMs,
+      nightRecap: {
+        roomCode: room.roomCode,
+        roundsCompleted: room.nightRoundsCompleted,
+        participants: Array.from(room.nightStats.values()),
+        rotationCount: room.rotationCount,
+        lastRotationNote: room.lastRotationNote,
+      },
       gameState: room.gameState
-        ? sanitizeGameStateForSeat(room.gameState, viewerSeatId)
+        ? sanitizeGameStateForSeat(
+            room.gameState,
+            isSpectator ? '__spectator__' : viewerSeatId
+          )
         : null,
     };
   }
 
-  private requireMembership(connId: string): {
+  private applyBotPersonasToRoomSeats(room: InternalRoom): void {
+    if (room.botMode === 'TONGKRONGAN') {
+      let poolIdx = 0;
+      for (const seat of room.seats) {
+        if (!seat.isBot) continue;
+        const personaId = EXTREME_BOT_POOL[poolIdx % EXTREME_BOT_POOL.length]!;
+        poolIdx += 1;
+        seat.botPersonaId = personaId;
+        seat.name = BOT_PERSONAS[personaId].seatName;
+        seat.avatarId = getBotAvatarId(personaId);
+      }
+      return;
+    }
+
+    let stdIdx = 0;
+    for (const seat of room.seats) {
+      if (!seat.isBot) continue;
+      if (seat.seatIndex === 0) {
+        seat.botPersonaId = 'budi';
+        seat.name = DEFAULT_BOT_NAMES[0];
+        seat.avatarId = getBotAvatarId('budi');
+        continue;
+      }
+      const personaId = STANDARD_BOT_IDS[stdIdx % STANDARD_BOT_IDS.length]!;
+      stdIdx += 1;
+      seat.botPersonaId = personaId;
+      seat.name = DEFAULT_BOT_NAMES[seat.seatIndex] ?? BOT_PERSONAS[personaId].seatName;
+      seat.avatarId = getBotAvatarId(personaId);
+    }
+  }
+
+  private buildRoomMatchState(room: InternalRoom, extraBannerNote?: string): GameState {
+    const playerNames: [string, string, string, string] = [
+      room.seats[0]!.name,
+      room.seats[1]!.name,
+      room.seats[2]!.name,
+      room.seats[3]!.name,
+    ];
+    const p2 = room.seats[1]?.botPersonaId ?? (room.botMode === 'TONGKRONGAN' ? 'hazri' : 'budi');
+    const p3 = room.seats[2]?.botPersonaId ?? (room.botMode === 'TONGKRONGAN' ? 'ikwan' : 'sari');
+    const p4 = room.seats[3]?.botPersonaId ?? (room.botMode === 'TONGKRONGAN' ? 'yoga' : 'raka');
+    const soloDifficulty = room.botMode === 'TONGKRONGAN' ? 'EXTREME' : 'MEDIUM';
+
+    const baseState = createMatch({
+      targetScore: room.targetScore,
+      wildcardPointValue: room.wildcardPointValue,
+      soloDifficulty,
+      botPersonas: [p2, p3, p4],
+      playerNames,
+    });
+
+    const syncedLogs = extraBannerNote
+      ? [
+          ...baseState.logs,
+          {
+            id: `rot-${this.now()}`,
+            moveNumber: 0,
+            playerId: 'system',
+            playerName: 'Tongkrongan',
+            message: extraBannerNote,
+            type: 'info' as const,
+            timestamp: this.now(),
+          },
+        ]
+      : baseState.logs;
+
+    return {
+      ...baseState,
+      logs: syncedLogs,
+      players: baseState.players.map((p, idx) => ({
+        ...p,
+        isBot: room.seats[idx]!.isBot,
+        botPersonaId: room.seats[idx]!.isBot ? room.seats[idx]!.botPersonaId : undefined,
+      })),
+    };
+  }
+
+  private getOrInitNightStat(room: InternalRoom, seat: InternalSeat): NightParticipantStats {
+    const key = seat.isBot
+      ? `bot:${seat.botPersonaId ?? seat.seatId}:${seat.name}`
+      : seat.userId
+        ? `user:${seat.userId}`
+        : `guest:${seat.name.toLowerCase()}`;
+    let existing = room.nightStats.get(key);
+    if (!existing) {
+      existing = {
+        key,
+        name: seat.name,
+        avatarId: seat.avatarId,
+        roundsPlayed: 0,
+        wins: 0,
+        buteCount: 0,
+        tomatoesReceived: 0,
+        layoffsCount: 0,
+        rtCount: 0,
+        bottomCount: 0,
+        totalNetDelta: 0,
+      };
+      room.nightStats.set(key, existing);
+    } else {
+      existing.name = seat.name;
+      if (seat.avatarId) existing.avatarId = seat.avatarId;
+    }
+    return existing;
+  }
+
+  private requireParticipant(connId: string): {
     room: InternalRoom;
-    seat: InternalSeat;
+    seat: InternalSeat | null;
+    spectator: InternalSpectator | null;
+    participantId: string;
+    participantName: string;
+    isSpectator: boolean;
   } {
     const entry = this.connToRoom.get(connId);
     if (!entry) {
@@ -1583,9 +2297,41 @@ export class RoomManager {
     if (!room) {
       throw new Error('Room tidak ditemukan atau sudah berakhir.');
     }
+    if (entry.spectatorId) {
+      const spectator = room.spectators.find((sp) => sp.spectatorId === entry.spectatorId);
+      if (!spectator) {
+        throw new Error('Data penonton tidak ditemukan.');
+      }
+      return {
+        room,
+        seat: null,
+        spectator,
+        participantId: spectator.spectatorId,
+        participantName: spectator.name,
+        isSpectator: true,
+      };
+    }
     const seat = room.seats.find((s) => s.seatId === entry.seatId);
     if (!seat) {
       throw new Error('Kursi pemain tidak ditemukan.');
+    }
+    return {
+      room,
+      seat,
+      spectator: null,
+      participantId: seat.seatId,
+      participantName: seat.name,
+      isSpectator: false,
+    };
+  }
+
+  private requireMembership(connId: string): {
+    room: InternalRoom;
+    seat: InternalSeat;
+  } {
+    const { room, seat, isSpectator } = this.requireParticipant(connId);
+    if (isSpectator || !seat) {
+      throw new Error('Penonton hanya bisa menyimak, ngobrol, dan lempar tomat.');
     }
     return { room, seat };
   }

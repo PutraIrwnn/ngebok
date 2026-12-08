@@ -107,9 +107,11 @@ import type {
   AdminAccountSummary,
   ClientWsMessage,
   MicMode,
+  NightRecapSummary,
   OnlineRoomSnapshot,
   OnlineSessionCredentials,
   PublicPlayerDirectoryEntry,
+  RoomBotMode,
   ServerWsMessage,
 } from './network/protocol';
 import { VoiceChatManager } from './network/voiceChat';
@@ -328,6 +330,22 @@ export function App() {
   const [activeEmotes, setActiveEmotes] = useState<
     Record<string, { emote: TableEmote; key: number }>
   >({});
+  const [spectatorBannerMsg, setSpectatorBannerMsg] = useState<{
+    key: number;
+    senderName: string;
+    emoji: string;
+    text: string;
+  } | null>(null);
+  const spectatorBannerTimerRef = useRef<number | null>(null);
+  const [soloTurnStartedAt, setSoloTurnStartedAt] = useState<number>(() => Date.now());
+  const [soloNightRecap, setSoloNightRecap] = useState<NightRecapSummary>({
+    roomCode: 'SOLO',
+    roundsCompleted: 0,
+    participants: [],
+    rotationCount: 0,
+  });
+  const soloLastRecordedRoundRef = useRef<number>(0);
+  const soloLastRecordedLogRef = useRef<string | null>(null);
   const wsClientRef = useRef<MultiplayerClient | null>(null);
   const presenceAttemptKeyRef = useRef<string | null>(null);
   const leaderboardPendingRef = useRef<((res: LeaderboardResponsePayload) => void) | null>(null);
@@ -368,6 +386,18 @@ export function App() {
     []
   );
 
+  const showSpectatorMsg = useCallback((senderName: string, emoji: string, text: string) => {
+    const key = Date.now() + Math.random();
+    setSpectatorBannerMsg({ key, senderName, emoji, text });
+    if (spectatorBannerTimerRef.current !== null) {
+      window.clearTimeout(spectatorBannerTimerRef.current);
+    }
+    spectatorBannerTimerRef.current = window.setTimeout(() => {
+      spectatorBannerTimerRef.current = null;
+      setSpectatorBannerMsg((curr) => (curr?.key === key ? null : curr));
+    }, 3200);
+  }, []);
+
   const showEmoteBubble = useCallback(
     (seatId: string, emoteId: EmoteId) => {
       const emote = getTableEmote(emoteId);
@@ -391,6 +421,37 @@ export function App() {
         setTomatoImpactSeatId(targetSeatId);
         soundEngine.playTomatoSplat();
         showCustomEmoteBubble(targetSeatId, '🍅', `Kena tomat ${fromName}!`, 2400);
+
+        if (playModeRef.current === 'SOLO') {
+          const targetPlayer = gameStateRef.current.players.find((p) => p.id === targetSeatId);
+          if (targetPlayer) {
+            setSoloNightRecap((prev) => {
+              const idx = prev.participants.findIndex((p) => p.key === targetPlayer.id);
+              const nextList = [...prev.participants];
+              if (idx >= 0) {
+                nextList[idx] = {
+                  ...nextList[idx]!,
+                  name: targetPlayer.name,
+                  tomatoesReceived: nextList[idx]!.tomatoesReceived + 1,
+                };
+              } else {
+                nextList.push({
+                  key: targetPlayer.id,
+                  name: targetPlayer.name,
+                  roundsPlayed: 0,
+                  wins: 0,
+                  buteCount: 0,
+                  tomatoesReceived: 1,
+                  layoffsCount: 0,
+                  rtCount: 0,
+                  bottomCount: 0,
+                  totalNetDelta: 0,
+                });
+              }
+              return { ...prev, participants: nextList };
+            });
+          }
+        }
 
         const stainKey = Date.now() + Math.random();
         setTomatoStains((prev) => ({ ...prev, [targetSeatId]: stainKey }));
@@ -465,7 +526,10 @@ export function App() {
         setHasActiveMatch(false);
         setPlayMode('ONLINE');
         setLobbyTab('ONLINE');
-        voice.syncPeers(room.yourSeatId, room.seats);
+        const myVoicePeerId = room.isSpectator
+          ? room.yourSpectatorId ?? 'spec-1'
+          : room.yourSeatId;
+        voice.syncPeers(myVoicePeerId, room.seats, room.spectators ?? []);
 
         if (room.status === 'IN_GAME' && room.gameState) {
           const nextRound = room.gameState.roundNumber;
@@ -502,7 +566,23 @@ export function App() {
         }
       },
       onEmote: (payload) => {
+        if (payload.isSpectator) {
+          const emote = getTableEmote(payload.emoteId);
+          if (emote) {
+            soundEngine.playEmoteSfx(emote.id);
+            showSpectatorMsg(payload.playerName, emote.emoji, emote.label);
+          }
+          return;
+        }
         showEmoteBubble(payload.seatId, payload.emoteId);
+      },
+      onChat: (payload) => {
+        soundEngine.playCardSelect(true);
+        if (payload.isSpectator) {
+          showSpectatorMsg(payload.senderName, '💬', payload.text);
+          return;
+        }
+        showCustomEmoteBubble(payload.senderId, '💬', payload.text, 3200);
       },
       onTomatoThrown: (payload) => {
         triggerTomatoThrow(payload.fromSeatId, payload.targetSeatId, payload.fromName);
@@ -601,6 +681,7 @@ export function App() {
           type: 'RECONNECT_ROOM',
           roomCode: saved.roomCode,
           seatId: saved.seatId,
+          spectatorId: saved.spectatorId,
           sessionToken: saved.sessionToken,
         },
         saved
@@ -620,12 +701,15 @@ export function App() {
         window.clearTimeout(t);
       }
       emoteTimers.clear();
+      if (spectatorBannerTimerRef.current !== null) {
+        window.clearTimeout(spectatorBannerTimerRef.current);
+      }
       voice.dispose();
       voiceRef.current = null;
       client.disconnect(false);
       wsClientRef.current = null;
     };
-  }, [initialInviteCode, showEmoteBubble]);
+  }, [initialInviteCode, showCustomEmoteBubble, showEmoteBubble, showSpectatorMsg]);
 
   // Unlock Web Audio on first user gesture so BGM starts smoothly per browser autoplay policy
   useEffect(() => {
@@ -901,10 +985,12 @@ export function App() {
     [playMode, onlineSeatById, onlineRoom?.roomCode]
   );
 
+  const isOnlineSpectator = Boolean(playMode === 'ONLINE' && onlineRoom?.isSpectator);
   const currentPlayer = gameState.players[gameState.currentTurnIndex]!;
   // During OPENING, human can open freely at any moment while bots/others are also sorting & opening!
-  const isMyTurn =
-    gameState.phase === 'OPENING'
+  const isMyTurn = isOnlineSpectator
+    ? false
+    : gameState.phase === 'OPENING'
       ? !humanPlayer.hasOpened && !humanPlayer.isBute
       : gameState.phase === 'PLAYING' && currentPlayer.id === myPlayerId;
 
@@ -1487,6 +1573,40 @@ export function App() {
     [humanPlayer.name, myPlayerId, notifyOnlineActivity, triggerTomatoThrow]
   );
 
+  const handleSendChat = useCallback(
+    (rawText: string) => {
+      const clean = rawText.replace(/\s+/g, ' ').trim().slice(0, 80);
+      if (!clean) return;
+      soundEngine.unlock();
+      soundEngine.playCardSelect(true);
+      notifyOnlineActivity();
+      if (playModeRef.current === 'ONLINE') {
+        wsClientRef.current?.send({ type: 'SEND_CHAT', text: clean });
+        return;
+      }
+      showCustomEmoteBubble(myPlayerId, '💬', clean, 3200);
+    },
+    [myPlayerId, notifyOnlineActivity, showCustomEmoteBubble]
+  );
+
+  const handleSetRoomBotMode = useCallback((botMode: RoomBotMode) => {
+    soundEngine.unlock();
+    wsClientRef.current?.send({ type: 'SET_ROOM_BOT_MODE', botMode });
+  }, []);
+
+  const handleSwapSpectatorSeat = useCallback(
+    (spectatorId: string, targetSeatId?: 'p1' | 'p2' | 'p3' | 'p4') => {
+      soundEngine.unlock();
+      wsClientRef.current?.send({ type: 'SWAP_SPECTATOR_SEAT', spectatorId, targetSeatId });
+    },
+    []
+  );
+
+  const handleRotateLoserMatch = useCallback(() => {
+    soundEngine.unlock();
+    wsClientRef.current?.send({ type: 'ROTATE_LOSER_MATCH' });
+  }, []);
+
   // Spacebar Push-to-Talk shortcut when micMode === 'PTT'
   useEffect(() => {
     if (playMode !== 'ONLINE' || screen !== 'GAME' || micMode !== 'PTT') return;
@@ -1590,6 +1710,15 @@ export function App() {
       setIsRedealAnim(false);
       setIsDealing(true);
       setDealCycleKey((k) => k + 1);
+      setSoloNightRecap({
+        roomCode: 'SOLO',
+        roundsCompleted: 0,
+        participants: [],
+        rotationCount: 0,
+      });
+      soloLastRecordedRoundRef.current = 0;
+      soloLastRecordedLogRef.current = null;
+      setSoloTurnStartedAt(Date.now());
       setGameState(fresh);
       setHasActiveMatch(true);
       setScreen('GAME');
@@ -1724,7 +1853,7 @@ export function App() {
   // Extreme Mode: Show signature banner cleanly with a dedicated auto-dismiss timer (never cancelled by subsequent turns)
   useEffect(() => {
     const ev = gameState.lastExtremeEvent;
-    if (playMode !== 'SOLO' || screen !== 'GAME' || gameState.soloDifficulty !== 'EXTREME') {
+    if (screen !== 'GAME' || gameState.soloDifficulty !== 'EXTREME') {
       return;
     }
     if (!ev || ev.id === lastExtremeIdRef.current) return;
@@ -1740,7 +1869,6 @@ export function App() {
       3600
     );
   }, [
-    playMode,
     screen,
     gameState.soloDifficulty,
     gameState.lastExtremeEvent,
@@ -1758,7 +1886,7 @@ export function App() {
 
   // Extreme Mode: Personality table chatter bubbles (Yoga taunt, Rizky calm, Ikwan Americano hint)
   useEffect(() => {
-    if (playMode !== 'SOLO' || screen !== 'GAME' || gameState.soloDifficulty !== 'EXTREME') {
+    if (screen !== 'GAME' || gameState.soloDifficulty !== 'EXTREME') {
       return;
     }
     if (!latestLog) return;
@@ -1793,6 +1921,95 @@ export function App() {
     latestLog,
     showCustomEmoteBubble,
   ]);
+
+  // Track Solo turn timer & "Aib Tongkrongan" stats automatically
+  useEffect(() => {
+    if (playMode !== 'SOLO' || screen !== 'GAME') return;
+    setSoloTurnStartedAt(Date.now());
+  }, [playMode, screen, gameState.phase, gameState.currentTurnIndex, gameState.redealCount]);
+
+  useEffect(() => {
+    if (playMode !== 'SOLO' || !latestLog) return;
+    if (latestLog.id === soloLastRecordedLogRef.current) return;
+    soloLastRecordedLogRef.current = latestLog.id;
+    if (latestLog.type === 'layoff') {
+      setSoloNightRecap((prev) => {
+        const nextList = [...prev.participants];
+        const idx = nextList.findIndex((p) => p.key === latestLog.playerId);
+        if (idx >= 0) {
+          nextList[idx] = {
+            ...nextList[idx]!,
+            name: latestLog.playerName,
+            layoffsCount: nextList[idx]!.layoffsCount + 1,
+          };
+        } else {
+          nextList.push({
+            key: latestLog.playerId,
+            name: latestLog.playerName,
+            roundsPlayed: 0,
+            wins: 0,
+            buteCount: 0,
+            tomatoesReceived: 0,
+            layoffsCount: 1,
+            rtCount: 0,
+            bottomCount: 0,
+            totalNetDelta: 0,
+          });
+        }
+        return { ...prev, participants: nextList };
+      });
+    }
+  }, [playMode, latestLog]);
+
+  useEffect(() => {
+    if (playMode !== 'SOLO' || gameState.phase !== 'ROUND_OVER' || !gameState.lastRoundSummary) {
+      return;
+    }
+    const summary = gameState.lastRoundSummary;
+    if (soloLastRecordedRoundRef.current === summary.roundNumber) return;
+    soloLastRecordedRoundRef.current = summary.roundNumber;
+    const highestNewTotal = Math.max(...summary.scores.map((sc) => sc.newTotal));
+    setSoloNightRecap((prev) => {
+      const nextList = [...prev.participants];
+      for (const sc of summary.scores) {
+        const idx = nextList.findIndex((p) => p.key === sc.playerId);
+        const base =
+          idx >= 0
+            ? nextList[idx]!
+            : {
+                key: sc.playerId,
+                name: sc.playerName,
+                roundsPlayed: 0,
+                wins: 0,
+                buteCount: 0,
+                tomatoesReceived: 0,
+                layoffsCount: 0,
+                rtCount: 0,
+                bottomCount: 0,
+                totalNetDelta: 0,
+              };
+        const updated = {
+          ...base,
+          name: sc.playerName,
+          roundsPlayed: base.roundsPlayed + 1,
+          totalNetDelta: base.totalNetDelta + sc.delta,
+          wins: base.wins + (summary.winnerId === sc.playerId ? 1 : 0),
+          buteCount: base.buteCount + (sc.reason === 'BUTE' ? 1 : 0),
+          rtCount: base.rtCount + (summary.newlyCrownedRt?.playerId === sc.playerId ? 1 : 0),
+          bottomCount:
+            base.bottomCount +
+            (sc.newTotal === highestNewTotal && highestNewTotal > 0 ? 1 : 0),
+        };
+        if (idx >= 0) nextList[idx] = updated;
+        else nextList.push(updated);
+      }
+      return {
+        ...prev,
+        roundsCompleted: prev.roundsCompleted + 1,
+        participants: nextList,
+      };
+    });
+  }, [playMode, gameState.phase, gameState.lastRoundSummary]);
 
   // Play stamp + celebratory fanfare when a round crowns a new Ketua RT
   const lastRtCelebratedRoundRef = useRef<number | null>(null);
@@ -2558,6 +2775,8 @@ export function App() {
           onSendFriendRequest={handleSendFriendRequest}
           onRespondFriendRequest={handleRespondFriendRequest}
           onViewPlayerProfile={(target) => setInspectedPlayer(target)}
+          onSetRoomBotMode={handleSetRoomBotMode}
+          onSwapSpectatorSeat={handleSwapSpectatorSeat}
         />
 
         <LeaderboardModal
@@ -2945,7 +3164,8 @@ export function App() {
           </div>
         ) : null}
 
-        {playMode === 'ONLINE' && (wsStatus !== 'CONNECTED' || myOnlineSeat?.aiControlled) ? (
+        {playMode === 'ONLINE' &&
+        (wsStatus !== 'CONNECTED' || (!isOnlineSpectator && myOnlineSeat?.aiControlled)) ? (
           <div
             role="status"
             data-testid="online-reconnect-banner"
@@ -2973,6 +3193,32 @@ export function App() {
                 </button>
               </>
             )}
+          </div>
+        ) : null}
+
+        {playMode === 'ONLINE' &&
+        ((onlineRoom?.spectators?.length ?? 0) > 0 || spectatorBannerMsg) ? (
+          <div className="mb-1 md:mb-0 md:absolute md:top-3 md:right-6 compact-land:!absolute compact-land:!top-1.5 compact-land:!right-3 z-30 flex flex-col items-end gap-1 pointer-events-none max-w-[92vw]">
+            {(onlineRoom?.spectators?.length ?? 0) > 0 ? (
+              <div
+                data-testid="table-spectators-badge"
+                className="rounded-full border border-[#785c3a] bg-[#1a110c]/90 px-2.5 py-0.5 text-[10px] font-bold text-[#e7cf9e] shadow"
+              >
+                👀 Penonton ({onlineRoom!.spectators!.length}):{' '}
+                {onlineRoom!.spectators!.map((sp) => sp.name).join(', ')}
+              </div>
+            ) : null}
+            {spectatorBannerMsg ? (
+              <div
+                key={spectatorBannerMsg.key}
+                data-testid="spectator-chat-bubble"
+                className="rounded-xl border border-[#c69032] bg-[#1d120c] px-2.5 py-1 text-[11px] font-bold text-[#f2ece0] shadow-xl anim-emote-pop max-w-[260px]"
+              >
+                <span className="mr-1">{spectatorBannerMsg.emoji}</span>
+                <span className="text-[#e7cf9e] mr-1">{spectatorBannerMsg.senderName}:</span>
+                <span>{spectatorBannerMsg.text}</span>
+              </div>
+            ) : null}
           </div>
         ) : null}
 
@@ -3105,6 +3351,10 @@ export function App() {
                 tomatoTargetMode={tomatoAiming}
                 tomatoImpact={tomatoImpactSeatId === topBot.id}
                 tomatoStainKey={tomatoStains[topBot.id] ?? null}
+                turnStartedAt={
+                  playMode === 'ONLINE' ? (onlineRoom?.turnStartedAt ?? null) : soloTurnStartedAt
+                }
+                turnTimeoutMs={playMode === 'ONLINE' ? (onlineRoom?.turnTimeoutMs ?? 90_000) : 90_000}
                 onThrowTomato={() => handleThrowTomato(topBot.id as 'p1' | 'p2' | 'p3' | 'p4')}
                 onInspectPlayer={buildSeatInspectHandler(topBot.id, topBot.name)}
               />
@@ -3133,6 +3383,10 @@ export function App() {
                 tomatoTargetMode={tomatoAiming}
                 tomatoImpact={tomatoImpactSeatId === leftBot.id}
                 tomatoStainKey={tomatoStains[leftBot.id] ?? null}
+                turnStartedAt={
+                  playMode === 'ONLINE' ? (onlineRoom?.turnStartedAt ?? null) : soloTurnStartedAt
+                }
+                turnTimeoutMs={playMode === 'ONLINE' ? (onlineRoom?.turnTimeoutMs ?? 90_000) : 90_000}
                 onThrowTomato={() => handleThrowTomato(leftBot.id as 'p1' | 'p2' | 'p3' | 'p4')}
                 onInspectPlayer={buildSeatInspectHandler(leftBot.id, leftBot.name)}
               />
@@ -3200,6 +3454,10 @@ export function App() {
                 tomatoTargetMode={tomatoAiming}
                 tomatoImpact={tomatoImpactSeatId === rightBot.id}
                 tomatoStainKey={tomatoStains[rightBot.id] ?? null}
+                turnStartedAt={
+                  playMode === 'ONLINE' ? (onlineRoom?.turnStartedAt ?? null) : soloTurnStartedAt
+                }
+                turnTimeoutMs={playMode === 'ONLINE' ? (onlineRoom?.turnTimeoutMs ?? 90_000) : 90_000}
                 onThrowTomato={() => handleThrowTomato(rightBot.id as 'p1' | 'p2' | 'p3' | 'p4')}
                 onInspectPlayer={buildSeatInspectHandler(rightBot.id, rightBot.name)}
               />
@@ -3249,10 +3507,16 @@ export function App() {
         onDiscardDead={handleDiscardDead}
         activeEmote={activeEmotes[myPlayerId] ?? null}
         onSendEmote={handleSendEmote}
+        onSendChat={handleSendChat}
         tomatoAiming={tomatoAiming}
         onToggleTomatoAim={() => setTomatoAiming((prev) => !prev)}
+        onThrowTomatoSelfSeat={() => handleThrowTomato(myPlayerId as 'p1' | 'p2' | 'p3' | 'p4')}
         tomatoImpact={tomatoImpactSeatId === myPlayerId}
         tomatoStainKey={tomatoStains[myPlayerId] ?? null}
+        isSpectator={isOnlineSpectator}
+        spectatorName={
+          onlineRoom?.spectators?.find((sp) => sp.spectatorId === onlineRoom.yourSpectatorId)?.name
+        }
       />
 
       {/* MODALS */}
@@ -3262,10 +3526,14 @@ export function App() {
           onNextRound={handleNextRound}
           onNewMatch={() => handleNewMatch()}
           isOnlineMode={playMode === 'ONLINE'}
+          nightRecap={playMode === 'ONLINE' ? (onlineRoom?.nightRecap ?? null) : soloNightRecap}
+          waitingSpectators={playMode === 'ONLINE' ? (onlineRoom?.spectators ?? []) : []}
+          onRotateLoserMatch={handleRotateLoserMatch}
           isOnlineHost={
             playMode === 'ONLINE' &&
             Boolean(
               onlineRoom &&
+                !onlineRoom.isSpectator &&
                 (onlineRoom.hostSeatId === onlineRoom.yourSeatId ||
                   (() => {
                     const hostSeat = onlineRoom.seats.find(

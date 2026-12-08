@@ -79,22 +79,27 @@ export interface MultiplayerClientHandlers {
   onStatusChange: (status: WsConnectionStatus) => void;
   onRoomUpdate: (room: OnlineRoomSnapshot) => void;
   onEmote?: (payload: {
-    seatId: 'p1' | 'p2' | 'p3' | 'p4';
+    seatId: string;
     playerName: string;
+    isSpectator?: boolean;
     emoteId: EmoteId;
     timestamp: number;
   }) => void;
+  onChat?: (payload: {
+    senderId: string;
+    senderName: string;
+    isSpectator?: boolean;
+    text: string;
+    timestamp: number;
+  }) => void;
   onTomatoThrown?: (payload: {
-    fromSeatId: 'p1' | 'p2' | 'p3' | 'p4';
+    fromSeatId: string;
     targetSeatId: 'p1' | 'p2' | 'p3' | 'p4';
     fromName: string;
     targetName: string;
     timestamp: number;
   }) => void;
-  onRtcSignal?: (
-    fromSeatId: 'p1' | 'p2' | 'p3' | 'p4',
-    signal: RtcSignalPayload
-  ) => void;
+  onRtcSignal?: (fromSeatId: string, signal: RtcSignalPayload) => void;
   onLookupResult?: (queryUserId: string, player: PublicPlayerDirectoryEntry | null) => void;
   onFriendsStatus?: (friends: PublicPlayerDirectoryEntry[]) => void;
   onFriendInvite?: (invite: {
@@ -195,6 +200,7 @@ export class MultiplayerClient {
         type: 'RECONNECT_ROOM',
         roomCode: creds.roomCode,
         seatId: creds.seatId,
+        spectatorId: creds.spectatorId,
         sessionToken: creds.sessionToken,
       },
       creds
@@ -297,7 +303,17 @@ export class MultiplayerClient {
           this.handlers.onEmote?.({
             seatId: msg.seatId,
             playerName: msg.playerName,
+            isSpectator: msg.isSpectator,
             emoteId: msg.emoteId,
+            timestamp: msg.timestamp,
+          });
+          break;
+        case 'CHAT_BROADCAST':
+          this.handlers.onChat?.({
+            senderId: msg.senderId,
+            senderName: msg.senderName,
+            isSpectator: msg.isSpectator,
+            text: msg.text,
             timestamp: msg.timestamp,
           });
           break;
@@ -381,6 +397,7 @@ export class MultiplayerClient {
               type: 'RECONNECT_ROOM',
               roomCode: creds.roomCode,
               seatId: creds.seatId,
+              spectatorId: creds.spectatorId,
               sessionToken: creds.sessionToken,
             },
             creds

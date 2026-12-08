@@ -1,5 +1,8 @@
-import { Crown, RotateCcw, Trophy } from 'lucide-react';
+import { useState } from 'react';
+import { Award, Crown, RefreshCw, RotateCcw, Trophy } from 'lucide-react';
 import type { GameState } from '../engine/types';
+import type { NightRecapSummary, OnlineSpectatorSummary } from '../network/protocol';
+import { NightRecapModal } from './NightRecapModal';
 import { PlayerAvatar } from './PlayerAvatar';
 
 interface ScoreboardModalProps {
@@ -8,6 +11,9 @@ interface ScoreboardModalProps {
   onNewMatch: () => void;
   isOnlineMode?: boolean;
   isOnlineHost?: boolean;
+  nightRecap?: NightRecapSummary | null;
+  waitingSpectators?: readonly OnlineSpectatorSummary[];
+  onRotateLoserMatch?: () => void;
 }
 
 export function ScoreboardModal({
@@ -16,7 +22,11 @@ export function ScoreboardModal({
   onNewMatch,
   isOnlineMode = false,
   isOnlineHost = false,
+  nightRecap = null,
+  waitingSpectators = [],
+  onRotateLoserMatch,
 }: ScoreboardModalProps) {
+  const [recapOpen, setRecapOpen] = useState(false);
   const summary = state.lastRoundSummary;
   if (!summary) return null;
 
@@ -27,6 +37,12 @@ export function ScoreboardModal({
   const nextFirstPlayer = state.players.find((p) => p.id === summary.nextFirstPlayerId);
   const nextFirstEntry = summary.scores.find((s) => s.playerId === summary.nextFirstPlayerId);
   const sortedScores = [...summary.scores].sort((a, b) => a.newTotal - b.newTotal);
+
+  const canShowRecap = Boolean(nightRecap && nightRecap.participants.length > 0);
+  const nextSpectator = waitingSpectators[0] ?? null;
+  const loserCandidate = [...state.players]
+    .filter((p) => !p.isBot)
+    .sort((a, b) => b.totalScore - a.totalScore || (b.isBute ? 1 : 0) - (a.isBute ? 1 : 0))[0];
 
   return (
     <div
@@ -61,6 +77,17 @@ export function ScoreboardModal({
                   : 'Kartu di tangan habis duluan lewat aksi turun/tempel (-50 poin).'}
             </p>
           </div>
+          {canShowRecap ? (
+            <button
+              type="button"
+              onClick={() => setRecapOpen(true)}
+              data-testid="open-night-recap-btn"
+              className="shrink-0 min-h-[38px] inline-flex items-center gap-1.5 rounded-lg border border-[#e0a42b]/70 bg-[#2a1d11] px-2.5 py-1.5 text-xs font-extrabold text-[#f5d07a] hover:bg-[#3a2817] cursor-pointer"
+            >
+              <Award className="w-3.5 h-3.5" aria-hidden="true" />
+              Aib Malam Ini
+            </button>
+          ) : null}
         </div>
 
         {/* Scores Table */}
@@ -265,6 +292,19 @@ export function ScoreboardModal({
             ) : null}
           </div>
 
+          {/* Kalah Gantian Info for 5+ Tongkrongan */}
+          {isOnlineMode && nextSpectator && loserCandidate ? (
+            <div
+              data-testid="kalah-gantian-callout"
+              className="mt-3 rounded-xl border border-[#c69032]/70 bg-[#291b10] px-4 py-2.5 text-xs text-[#f5dfb4] flex items-center justify-between gap-2"
+            >
+              <span>
+                🔄 <strong>Kalah Gantian siap:</strong> <strong>{loserCandidate.name}</strong>{' '}
+                (skor paling tinggi) ↔ <strong>{nextSpectator.name}</strong> dari bangku penonton
+              </span>
+            </div>
+          ) : null}
+
           {/* Actions */}
           <div className="mt-4 sm:mt-5 flex flex-col-reverse sm:flex-row sm:items-center justify-between gap-2.5 sm:gap-3">
             <button
@@ -281,18 +321,37 @@ export function ScoreboardModal({
                 Menunggu Host memulai Ronde {summary.roundNumber + 1}…
               </span>
             ) : (
-              <button
-                type="button"
-                onClick={onNextRound}
-                data-testid="next-round-btn"
-                className="w-full sm:w-auto min-h-[44px] md:min-h-0 inline-flex items-center justify-center gap-2 rounded-lg bg-[#e0a42b] px-5 py-2.5 text-sm font-bold text-[#1d120c] hover:bg-[#ebb340] cursor-pointer shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-200"
-              >
-                Lanjut Ronde {summary.roundNumber + 1}
-              </button>
+              <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 w-full sm:w-auto">
+                {isOnlineMode && isOnlineHost && nextSpectator && onRotateLoserMatch ? (
+                  <button
+                    type="button"
+                    onClick={onRotateLoserMatch}
+                    data-testid="rotate-loser-btn"
+                    className="w-full sm:w-auto min-h-[44px] md:min-h-0 inline-flex items-center justify-center gap-1.5 rounded-lg border border-[#e05b4f] bg-[#4a1814] px-3.5 py-2.5 text-xs sm:text-sm font-extrabold text-[#ffd7d2] hover:bg-[#61211c] cursor-pointer shadow-md"
+                  >
+                    <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
+                    Kalah Gantian ({nextSpectator.name})
+                  </button>
+                ) : null}
+                <button
+                  type="button"
+                  onClick={onNextRound}
+                  data-testid="next-round-btn"
+                  className="w-full sm:w-auto min-h-[44px] md:min-h-0 inline-flex items-center justify-center gap-2 rounded-lg bg-[#e0a42b] px-5 py-2.5 text-sm font-bold text-[#1d120c] hover:bg-[#ebb340] cursor-pointer shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-200"
+                >
+                  Lanjut Ronde {summary.roundNumber + 1}
+                </button>
+              </div>
             )}
           </div>
         </div>
       </div>
+
+      <NightRecapModal
+        isOpen={recapOpen}
+        recap={nightRecap}
+        onClose={() => setRecapOpen(false)}
+      />
     </div>
   );
 }

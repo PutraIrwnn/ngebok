@@ -1,5 +1,5 @@
-import { memo } from 'react';
-import { CheckCircle2, Cpu, Crown, Mic, Radio, ShieldAlert, Skull } from 'lucide-react';
+import { memo, useEffect, useState } from 'react';
+import { CheckCircle2, Clock, Cpu, Crown, Mic, Radio, ShieldAlert, Skull } from 'lucide-react';
 import { getBotAvatarId } from '../engine/botPersonalities';
 import type { GamePhase, PlayerState } from '../engine/types';
 import type { TableEmote } from '../network/emotes';
@@ -27,6 +27,8 @@ interface PlayerSeatProps {
   tomatoTargetMode?: boolean;
   tomatoImpact?: boolean;
   tomatoStainKey?: number | null;
+  turnStartedAt?: number | null;
+  turnTimeoutMs?: number | null;
   onInspectPlayer?: () => void;
   onThrowTomato?: () => void;
 }
@@ -50,6 +52,8 @@ export const PlayerSeat = memo(function PlayerSeat({
   tomatoTargetMode = false,
   tomatoImpact = false,
   tomatoStainKey = null,
+  turnStartedAt = null,
+  turnTimeoutMs = null,
   onInspectPlayer,
   onThrowTomato,
 }: PlayerSeatProps) {
@@ -58,6 +62,29 @@ export const PlayerSeat = memo(function PlayerSeat({
   const isHighlighted =
     !player.isBute &&
     ((phase === 'PLAYING' && isCurrentTurn) || isOpeningThinking);
+
+  const trackTurnTimer = Boolean(isHighlighted && !player.isBot && !aiControlled && turnStartedAt);
+  const [elapsedMs, setElapsedMs] = useState(0);
+
+  useEffect(() => {
+    if (!trackTurnTimer || !turnStartedAt) {
+      setElapsedMs(0);
+      return;
+    }
+    const update = () => {
+      setElapsedMs(Math.max(0, Date.now() - turnStartedAt));
+    };
+    update();
+    const id = window.setInterval(update, 1000);
+    return () => window.clearInterval(id);
+  }, [trackTurnTimer, turnStartedAt]);
+
+  const elapsedSec = Math.floor(elapsedMs / 1000);
+  const isSlowThinking = trackTurnTimer && elapsedSec >= 25;
+  const timerPct =
+    trackTurnTimer && turnTimeoutMs && turnTimeoutMs > 0
+      ? Math.min(100, Math.round((elapsedMs / turnTimeoutMs) * 100))
+      : Math.min(100, Math.round((elapsedMs / 90_000) * 100));
 
   const cardCount = player.hand.length;
   const displayName = player.name.replace(/^Bot\s+/i, '');
@@ -71,13 +98,15 @@ export const PlayerSeat = memo(function PlayerSeat({
     ? 'anim-tomato-impact bg-[#3c1512]/95 border-[#e05b4f] ring-2 ring-[#e05b4f]/80 shadow-lg'
     : tomatoTargetMode
       ? 'bg-[#2a1412]/95 border-[#ff6b5b] ring-2 ring-[#ff6b5b]/80 shadow-[0_0_16px_rgba(255,107,91,0.35)]'
-      : player.isBute
-        ? 'bg-[#1a1111]/85 border-[#692f2b] opacity-85'
-        : phase === 'PLAYING' && isCurrentTurn
-          ? 'bg-[#13382a]/95 border-[#c69032] shadow-md'
-          : isOpeningThinking
-            ? 'bg-[#0f2b20]/90 border-[#785c3a]'
-            : 'bg-[#0a2118]/90 border-[#427c61]';
+      : isSlowThinking
+        ? 'bg-[#291b0d]/95 border-[#f59e0b] ring-2 ring-[#f59e0b]/75 shadow-[0_0_14px_rgba(245,158,11,0.35)]'
+        : player.isBute
+          ? 'bg-[#1a1111]/85 border-[#692f2b] opacity-85'
+          : phase === 'PLAYING' && isCurrentTurn
+            ? 'bg-[#13382a]/95 border-[#c69032] shadow-md'
+            : isOpeningThinking
+              ? 'bg-[#0f2b20]/90 border-[#785c3a]'
+              : 'bg-[#0a2118]/90 border-[#427c61]';
 
   const emoteAnchorClass =
     position === 'top'
@@ -348,6 +377,25 @@ export const PlayerSeat = memo(function PlayerSeat({
             </span>
           ) : null}
 
+          {trackTurnTimer && elapsedSec >= 10 ? (
+            <span
+              data-testid={`seat-timer-${player.id}`}
+              title={
+                isSlowThinking
+                  ? 'Kelamaan mikir — waktunya lempar tomat atau Cepetan GC!'
+                  : 'Waktu berpikir giliran'
+              }
+              className={`inline-flex items-center gap-0.5 rounded px-1 py-0.5 text-[9px] font-mono-num font-extrabold border ${
+                isSlowThinking
+                  ? 'border-[#f59e0b] bg-[#4a2809] text-[#fde68a] animate-pulse'
+                  : 'border-[#785c3a] bg-[#21170e] text-[#e7cf9e]'
+              }`}
+            >
+              <Clock className="w-2.5 h-2.5" aria-hidden="true" />
+              {elapsedSec}d
+            </span>
+          ) : null}
+
           {!player.isBute ? (
             <span
               aria-label={`${player.name} memegang ${cardCount} kartu tertutup`}
@@ -369,6 +417,20 @@ export const PlayerSeat = memo(function PlayerSeat({
           </div>
         </div>
       </div>
+
+      {trackTurnTimer && timerPct > 0 ? (
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-x-2 bottom-0 h-[2.5px] rounded-full overflow-hidden bg-black/25"
+        >
+          <div
+            className={`h-full transition-[width] duration-700 ${
+              isSlowThinking ? 'bg-[#f59e0b]' : 'bg-[#c69032]/85'
+            }`}
+            style={{ width: `${timerPct}%` }}
+          />
+        </div>
+      ) : null}
     </div>
   );
 });

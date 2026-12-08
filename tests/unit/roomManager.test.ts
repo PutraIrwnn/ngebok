@@ -4,6 +4,7 @@ import {
   RoomManager,
   type ClientConnection,
 } from '../../server/roomManager';
+import { chooseBotOpeningMove, chooseBotTurnAction } from '../../src/engine/botAI';
 import type { ServerWsMessage } from '../../src/network/protocol';
 
 function createMockConn(id: string) {
@@ -30,13 +31,17 @@ function createMockConn(id: string) {
 }
 
 describe('RoomManager (Multiplayer Server)', () => {
-  it('supports room create, join up to 4 seats, and rejects 5th player', () => {
+  it('supports room create, join up to 4 seats, 5th-8th as Spectators, and rejects past capacity', () => {
     const manager = new RoomManager({ disableTimers: true });
     const c1 = createMockConn('c1');
     const c2 = createMockConn('c2');
     const c3 = createMockConn('c3');
     const c4 = createMockConn('c4');
     const c5 = createMockConn('c5');
+    const c6 = createMockConn('c6');
+    const c7 = createMockConn('c7');
+    const c8 = createMockConn('c8');
+    const c9 = createMockConn('c9');
 
     const created = manager.createRoom(c1.conn, {
       playerName: 'Putra',
@@ -53,8 +58,20 @@ describe('RoomManager (Multiplayer Server)', () => {
     const j4 = manager.joinRoom(c4.conn, { roomCode: created.roomCode, playerName: 'Raka' });
     expect([j2.seatId, j3.seatId, j4.seatId]).toEqual(['p2', 'p3', 'p4']);
 
+    // 5th player joins as Spectator instead of being rejected
+    const j5 = manager.joinRoom(c5.conn, { roomCode: created.roomCode, playerName: 'Ke5' });
+    expect(j5.isSpectator).toBe(true);
+    expect(j5.spectatorId).toBe('spec-1');
+    expect(c5.latestRoom()?.isSpectator).toBe(true);
+    expect(c5.latestRoom()?.spectators?.map((s) => s.name)).toEqual(['Ke5']);
+
+    // Fill spectator bench (max 4 spectators) then 9th rejects
+    manager.joinRoom(c6.conn, { roomCode: created.roomCode, playerName: 'Spec6' });
+    manager.joinRoom(c7.conn, { roomCode: created.roomCode, playerName: 'Spec7' });
+    manager.joinRoom(c8.conn, { roomCode: created.roomCode, playerName: 'Spec8' });
+
     expect(() =>
-      manager.joinRoom(c5.conn, { roomCode: created.roomCode, playerName: 'Extra' })
+      manager.joinRoom(c9.conn, { roomCode: created.roomCode, playerName: 'Extra' })
     ).toThrow(/penuh/i);
 
     manager.disposeAll();
@@ -502,5 +519,101 @@ describe('RoomManager (Multiplayer Server)', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it('supports Tongkrongan Extreme bots online, Spectator anti-peek + chat/tomato, Kalah Gantian rotation, and turn timer', () => {
+    let clock = 5_000_000;
+    const manager = new RoomManager({ disableTimers: true, now: () => clock });
+    const c1 = createMockConn('c1');
+    const c2 = createMockConn('c2');
+    const c3 = createMockConn('c3');
+    const c4 = createMockConn('c4');
+    const c5 = createMockConn('c5');
+
+    const created = manager.createRoom(c1.conn, {
+      playerName: 'Putra',
+      targetScore: 150,
+      botSpeedMs: 900,
+    });
+    manager.setRoomBotMode('c1', 'TONGKRONGAN');
+    const lobbyTongkrongan = c1.latestRoom()!;
+    expect(lobbyTongkrongan.botMode).toBe('TONGKRONGAN');
+    expect(lobbyTongkrongan.seats.find((s) => s.seatId === 'p2')?.botPersonaId).toBe('hazri');
+
+    manager.joinRoom(c2.conn, { roomCode: created.roomCode, playerName: 'Dewi' });
+    manager.joinRoom(c3.conn, { roomCode: created.roomCode, playerName: 'Raka' });
+    manager.joinRoom(c4.conn, { roomCode: created.roomCode, playerName: 'Andi' });
+    const spec = manager.joinRoom(c5.conn, { roomCode: created.roomCode, playerName: 'BimaKe5' });
+    expect(spec.isSpectator).toBe(true);
+
+    manager.startMatch('c1');
+    const specSnap = c5.latestRoom()!;
+    expect(specSnap.turnStartedAt).toBe(5_000_000);
+    // Spectators cannot peek at ANY player's hand
+    for (const pl of specSnap.gameState!.players) {
+      expect(pl.hand[0]!.id).toMatch(/^hidden-p\d-h-/);
+    }
+
+    // Spectator sends free text chat and throws tomato at p2
+    manager.handleSendChat('c5', '  Cepetan jalan woy!  ');
+    const chatBroadcast = c2.messages.find((m) => m.type === 'CHAT_BROADCAST');
+    expect(chatBroadcast).toMatchObject({
+      type: 'CHAT_BROADCAST',
+      senderId: 'spec-1',
+      senderName: 'BimaKe5',
+      isSpectator: true,
+      text: 'Cepetan jalan woy!',
+    });
+
+    clock += 1000;
+    manager.handleThrowTomato('c5', 'p2');
+    expect(c2.messages.some((m) => m.type === 'TOMATO_THROWN' && m.fromSeatId === 'spec-1')).toBe(
+      true
+    );
+    expect(
+      c1.latestRoom()?.nightRecap?.participants.find((p) => p.name === 'Dewi')?.tomatoesReceived
+    ).toBeUndefined(); // NIGHT_RECAP broadcasts on ROOM_STATE updates
+
+    // Play out the round legally with bot AI helper until ROUND_OVER
+    const connBySeat: Record<string, string> = { p1: 'c1', p2: 'c2', p3: 'c3', p4: 'c4' };
+    for (let step = 0; step < 4; step++) {
+      const st = manager.getRoomRawState(created.roomCode)!;
+      if (st.phase !== 'OPENING') break;
+      const p = st.players[step]!;
+      const dec = chooseBotOpeningMove(p.hand);
+      if (dec.type === 'BUTE') {
+        manager.handleDeclareBute(connBySeat[p.id]!);
+      } else {
+        manager.handleOpenRun(connBySeat[p.id]!, dec.cardIds, dec.startVal);
+      }
+    }
+    clock += 5000;
+    let safety = 0;
+    while (manager.getRoomRawState(created.roomCode)!.phase === 'PLAYING' && safety++ < 300) {
+      const st = manager.getRoomRawState(created.roomCode)!;
+      const active = st.players[st.currentTurnIndex]!;
+      const act = chooseBotTurnAction(st, active.id);
+      manager.handleTurnAction(connBySeat[active.id]!, act);
+    }
+    expect(c1.latestRoom()?.gameState?.phase).toBe('ROUND_OVER');
+    expect(c1.latestRoom()?.nightRecap?.roundsCompleted).toBe(1);
+    expect(c1.latestRoom()?.nightRecap?.participants.find((p) => p.name === 'Dewi')?.tomatoesReceived).toBe(1);
+    expect(c1.latestRoom()?.turnStartedAt).toBe(5_006_000);
+
+    // Manually set distinct totalScore so p4 is clearly lowest rank (highest score)
+    const raw = manager.getRoomRawState(created.roomCode)!;
+    raw.players[0]!.totalScore = -50;
+    raw.players[1]!.totalScore = 10;
+    raw.players[2]!.totalScore = 20;
+    raw.players[3]!.totalScore = 95;
+
+    manager.rotateLoserAndStartMatch('c1');
+    const afterRotateHost = c1.latestRoom()!;
+    expect(afterRotateHost.gameState?.phase).toBe('OPENING');
+    expect(afterRotateHost.seats.find((s) => s.seatId === 'p4')?.name).toBe('BimaKe5');
+    expect(afterRotateHost.spectators?.map((s) => s.name)).toEqual(['Andi']);
+    expect(afterRotateHost.nightRecap?.rotationCount).toBe(1);
+
+    manager.disposeAll();
   });
 });

@@ -26,7 +26,11 @@ import {
   STANDARD_BOT_IDS,
 } from '../engine/botPersonalities';
 import type { BotPersonaId, Card, SoloDifficulty } from '../engine/types';
-import type { OnlineRoomSnapshot, PublicPlayerDirectoryEntry } from '../network/protocol';
+import type {
+  OnlineRoomSnapshot,
+  PublicPlayerDirectoryEntry,
+  RoomBotMode,
+} from '../network/protocol';
 import type { WsConnectionStatus } from '../network/multiplayerClient';
 import type { PlayerProfile } from '../profile/profileStore';
 import type { InspectablePlayerTarget } from './FriendProfileModal';
@@ -86,6 +90,8 @@ interface HomeScreenProps {
   onSendFriendRequest?: (targetIdentifier: string) => Promise<string>;
   onRespondFriendRequest?: (requesterUserId: string, accept: boolean) => Promise<string>;
   onViewPlayerProfile?: (target: InspectablePlayerTarget) => void;
+  onSetRoomBotMode?: (botMode: RoomBotMode) => void;
+  onSwapSpectatorSeat?: (spectatorId: string, targetSeatId?: 'p1' | 'p2' | 'p3' | 'p4') => void;
 }
 
 const SHOWCASE_CARDS: Card[] = [
@@ -148,6 +154,8 @@ export function HomeScreen({
   onSendFriendRequest,
   onRespondFriendRequest,
   onViewPlayerProfile,
+  onSetRoomBotMode,
+  onSwapSpectatorSeat,
 }: HomeScreenProps) {
   return (
     <div
@@ -580,6 +588,8 @@ export function HomeScreen({
                 onSendFriendRequest={onSendFriendRequest}
                 onRespondFriendRequest={onRespondFriendRequest}
                 onViewPlayerProfile={onViewPlayerProfile}
+                onSetRoomBotMode={onSetRoomBotMode}
+                onSwapSpectatorSeat={onSwapSpectatorSeat}
               />
             ) : (
               <div className="flex flex-wrap items-center gap-3 pt-1 sm:pt-2 compact-land:!pt-0">
